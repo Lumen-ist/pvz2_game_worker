@@ -267,6 +267,47 @@
         </div>
       </section>
 
+      <section class="planner-panel glass" id="adventurePlanner" data-adventure-only hidden aria-labelledby="plannerTitle">
+        <div class="planner-head">
+          <div class="planner-heading">
+            <span class="planner-orb"><svg class="icon"><use href="#i-calendar"/></svg></span>
+            <div><div class="panel-kicker"><span>EXPEDITION PLANNER</span></div><h2 id="plannerTitle">探险自动规划</h2>
+              <p>按优先级和空闲小队动态派发；同一植物同时只能1条。到点自动开机领取并续排，布置完关闭MuMu。暂停只停止派新任务，已出发的不会撤回。</p></div>
+          </div>
+          <span class="planner-status" id="plannerStatus">无计划</span>
+        </div>
+        <div class="planner-builder">
+          <label>植物<select id="plannerItem" aria-label="计划目标植物"></select></label>
+          <label>次数<input id="plannerCount" type="number" min="1" max="30" value="1"></label>
+          <label>优先级<select id="plannerPriority"><option value="0">P0 最高</option><option value="1">P1 高</option><option value="2" selected>P2 普通</option><option value="3">P3 低</option></select></label>
+          <label class="planner-check"><input id="plannerFallback" type="checkbox">仅作补位</label>
+          <button class="btn btn-primary" id="plannerAdd" type="button">＋ 加入队列</button>
+          <button class="btn btn-ghost" id="plannerRecommend" type="button" title="按优先级→同优先级8h/4h/2h长任务优先；仍可上下移动自由编辑">推荐排序</button>
+        </div>
+        <div class="planner-options">
+          <label><input id="plannerAutoShutdown" type="checkbox" checked>布置完关闭MuMu</label>
+          <label><input id="plannerPreempt" type="checkbox" checked>到期可暂停金币并续跑</label>
+          <label><input id="plannerResume" type="checkbox" checked>续跑被抢占的金币</label>
+          <label><input id="plannerAllowFallback" type="checkbox" checked>主目标不可派时使用补位</label>
+          <span class="planner-power" id="plannerPower">待命不防睡眠</span>
+        </div>
+        <div class="planner-next" id="plannerNext">添加目标并开始后，这里会显示下一次自动开机的预计时间。</div>
+        <div class="planner-list-wrap">
+          <div class="planner-subhead"><b>待命与执行队列</b><span>↑↓ 可编辑待出发项；已出发/已领取只读</span></div>
+          <div id="plannerSteps" class="planner-steps"><p class="planner-empty">还没有步骤。选择植物、次数和优先级后点“加入队列”。</p></div>
+        </div>
+        <div class="planner-actions">
+          <button class="btn btn-primary" id="plannerStart" type="button">开始自动计划</button>
+          <button class="btn btn-ghost" id="plannerPause" type="button">暂停后续派发</button>
+          <button class="btn btn-ghost" id="plannerResumePlan" type="button">恢复计划</button>
+          <button class="btn btn-danger-ghost" id="plannerCancel" type="button">取消计划</button>
+        </div>
+        <div class="planner-runs">
+          <div class="planner-subhead"><b>本次运行账本</b><span id="plannerScheduler">调度器等待指令</span></div>
+          <div id="plannerRuns" class="planner-run-list"><span class="planner-empty">暂无运行记录</span></div>
+        </div>
+      </section>
+
       <div class="workspace" data-adventure-only hidden>
         <div class="content-column">
           <section class="toolbar glass" aria-label="筛选植物">

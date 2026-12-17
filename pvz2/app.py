@@ -7,10 +7,11 @@ import os
 import threading
 import time
 from collections import Counter
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from .adventure.executor import execute_one
 from .adventure.navigator import AdventureUI
+from .adventure.planner import choose_dispatch, parse_time, recommend_order, validate_plan_steps
 from .adventure.scanner import STATUS_LABEL, scan_all
 from .context import Context
 from .errors import StepError
@@ -18,6 +19,7 @@ from .framework.registry import ActionSpec, FeatureRegistry, FeatureSpec
 from .framework.runtime import TaskCancelled, TaskRuntime, TaskWorker
 from .framework.store import Store, now_iso
 from .log_retention import clean_logs, normalized_policy, report_summary
+from .power_keepawake import SleepGuard
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -38,14 +40,23 @@ class AppService:
             "policy": normalized_policy(self.config), "last_report": None,
             "last_error": None, "runs": 0,
         }
+        self._planner_stop = threading.Event()
+        self._planner_wake = threading.Event()
+        self._planner_thread = None
+        self.sleep_guard = SleepGuard(log=logger)
         if start_worker:
             self.worker.start()
             self._start_log_maintenance()
+            self._start_adventure_planner()
 
     def close(self):
         self._maintenance_stop.set()
+        self._planner_stop.set()
+        self._planner_wake.set()
         if self._maintenance_thread is not None:
             self._maintenance_thread.join(timeout=2.0)
+        if self._planner_thread is not None:
+            self._planner_thread.join(timeout=2.0)
         self.worker.stop()
 
     # ------------------------------------------------------------ housekeeping
@@ -85,6 +96,356 @@ class AppService:
         self._maintenance_thread = threading.Thread(target=loop, name="pvz-log-retention", daemon=True)
         self._maintenance_thread.start()
 
+    # ---------------------------------------------------- adventure planner
+
+    def _planner_config(self):
+        c = self.config.get("adventure_planner", {})
+        return {"enabled": bool(c.get("enabled", True)), "grace_seconds": float(c.get("grace_seconds", 30)),
+                "retry_seconds": float(c.get("retry_seconds", 45)), "max_late_minutes": float(c.get("max_late_minutes", 20)),
+                "poll_seconds": float(c.get("poll_seconds", 30)), "prevent_sleep": bool(c.get("prevent_sleep", True))}
+
+    def _planner_kick(self, **extra):
+        now = datetime.now().astimezone()
+        extra.setdefault("next_wake_at", now.isoformat(timespec="seconds"))
+        self.store.set_planner_state(**extra)
+        self._planner_wake.set()
+
+    def _start_adventure_planner(self):
+        if not self._planner_config()["enabled"]:
+            return
+        def loop():
+            try:
+                if self._planner_stop.wait(0.8):
+                    return
+                while not self._planner_stop.is_set():
+                    try:
+                        self._adventure_planner_tick()
+                    except Exception as exc:
+                        self.store.set_planner_state(last_error=str(exc))
+                        self.logger(f"探险规划调度异常（不影响现有任务）：{exc}")
+                    # 最多30s醒一次：既处理墙钟/睡眠恢复，也及时响应UI修改。
+                    self._planner_wake.wait(timeout=min(self._planner_config()["poll_seconds"], 30.0))
+                    self._planner_wake.clear()
+            finally:
+                # SetThreadExecutionState是线程级状态：必须在持有它的调度线程自己释放。
+                self.sleep_guard.release()
+        self._planner_thread = threading.Thread(target=loop, name="pvz-adventure-planner", daemon=True)
+        self._planner_thread.start()
+
+    def _adventure_planner_tick(self):
+        cfg = self._planner_config()
+        if not cfg["enabled"]:
+            return
+        now = datetime.now().astimezone()
+        plan = self.store.current_adventure_plan()
+        if not plan or plan["status"] not in ("active", "paused", "needs_attention"):
+            self.sleep_guard.release()
+            state = self.store.get_planner_state()
+            if state.get("phase") not in (None, "idle", "completed"):
+                self.store.set_planner_state(phase="idle", pending_task_id=None)
+            return
+        plan_id = plan["id"]
+        # 到期将exploring标due，便于接管前看见。
+        for r in self.store.active_adventure_runs(plan_id):
+            due = parse_time(r["due_at"])
+            if due and due <= now and r["status"] == "exploring":
+                self.store.update_adventure_run(r["id"], status="due")
+        active_runs = self.store.active_adventure_runs(plan_id)
+        due_runs = [r for r in active_runs if r["status"] in ("due", "claiming") or
+                    (r["status"] == "exploring" and (parse_time(r["due_at"]) or now) <= now)]
+        state = self.store.get_planner_state()
+        pending_id = state.get("pending_task_id")
+        if pending_id:
+            pending = self.store.get_task(pending_id)
+            if pending and pending["status"] in ("queued", "running", "cancel_requested"):
+                if cfg["prevent_sleep"] and plan["status"] in ("active", "paused"):
+                    self.sleep_guard.acquire()
+                self.store.set_planner_state(phase="running", current_task_id=pending_id, last_error=None)
+                return
+            state = self.store.get_planner_state()
+            state["pending_task_id"] = None
+            self.store.set_planner_state(pending_task_id=None, current_task_id=None)
+        next_at = parse_time(state.get("next_wake_at"))
+        start_now = plan["status"] == "active" and next_at is not None and next_at <= now
+        claim_due = bool(due_runs) and plan["status"] in ("active", "paused")
+        if not start_now and not claim_due:
+            # 有未来探险或等待派发队列时保持电脑可运行；暂停后无即将到期资源则释放。
+            if cfg["prevent_sleep"] and plan["status"] in ("active", "paused") and (active_runs or plan["steps"]):
+                self.sleep_guard.acquire()
+            else:
+                self.sleep_guard.release()
+            if state.get("phase") not in ("waiting",):
+                self.store.set_planner_state(phase="waiting", current_task_id=None)
+            return
+        active = self.store.active_task()
+        if active:
+            if active["feature"] == "adventure" and active["action"] == "plan_cycle":
+                return
+            if active["feature"] == "coinfarm" and plan["status"] == "active" and plan["settings"].get("preempt_coinfarm", True):
+                res = self.store.request_preemption(active["id"], "探险计划到期：请求在当前轮金币结算并回地图后暂停，稍后续跑剩余轮数")
+                if res.get("ok"):
+                    self.store.set_planner_state(phase="preempt_requested", preempted_task_id=active["id"],
+                                                  next_wake_at=now.isoformat(timespec="seconds"))
+                    self.logger("⏰ 探险计划到期：已请求金币工坊在本轮安全结算后暂停；接管续排后恢复剩余轮数")
+            return
+        task = self.store.create_task("adventure", "plan_cycle", {"plan_id": plan_id}, priority=100)
+        self.store.set_planner_state(phase="running", pending_task_id=task["id"], current_task_id=task["id"],
+                                      last_error=None, last_cycle_started_at=now.isoformat(timespec="seconds"))
+        self.worker.wake()
+
+    def adventure_plan_save(self, steps, *, name=None, settings=None):
+        existing = self.store.current_adventure_plan()
+        merged = dict(existing.get("settings", {})) if existing else {
+            "auto_shutdown": True, "preempt_coinfarm": True, "resume_interrupted": True, "allow_fallback": True,
+        }
+        for k in ("auto_shutdown", "preempt_coinfarm", "resume_interrupted", "allow_fallback"):
+            if isinstance(settings, dict) and k in settings:
+                merged[k] = bool(settings[k])
+        if not merged.get("allow_fallback", True) and any(bool(s.get("is_fallback")) for s in steps):
+            raise ValueError("存在“仅作补位”的步骤，但已关闭补位池；请移除补位步骤或重新允许补位")
+        clean, err = validate_plan_steps(steps, self.store.catalog, self.store.adventure_state_map(),
+                                         self.store.active_adventure_runs())
+        if err:
+            raise ValueError(err)
+        plan = self.store.save_adventure_plan(clean, name=name, settings=merged)
+        self._planner_kick(phase="queued" if plan["status"] == "active" else "idle")
+        return plan
+
+    def adventure_plan_action(self, action: str, plan_id: str | None = None):
+        plan = self.store.current_adventure_plan()
+        if not plan or (plan_id and plan["id"] != plan_id):
+            raise ValueError("当前没有匹配的探险计划")
+        if action == "start":
+            if plan["status"] == "active":
+                self._planner_kick()
+                return plan
+            if not plan["steps"] and not self.store.active_adventure_runs(plan["id"]):
+                raise ValueError("计划里还没有步骤")
+            plan = self.store.set_adventure_plan_status("active", plan_id=plan["id"])
+            self._planner_kick(phase="queued", last_error=None)
+        elif action == "pause":
+            plan = self.store.set_adventure_plan_status("paused", plan_id=plan["id"])
+            self._planner_wake.set()
+        elif action == "resume":
+            plan = self.store.set_adventure_plan_status("active", plan_id=plan["id"])
+            self._planner_kick(phase="queued", last_error=None)
+        elif action == "cancel":
+            plan = self.store.set_adventure_plan_status("cancelled", plan_id=plan["id"])
+            self._planner_wake.set()
+        else:
+            raise ValueError("未知计划操作")
+        return plan
+
+    def adventure_plan_payload(self):
+        plan = self.store.current_adventure_plan()
+        if plan is None:
+            old = self.store.current_adventure_plan(include_finished=True)
+            plan = old
+        state = self.store.get_planner_state()
+        return {"plan": plan, "active_runs": self.store.active_adventure_runs(),
+                "recent_runs": self.store.list_adventure_runs(limit=24), "scheduler": state,
+                "sleep_guard_active": self.sleep_guard.active}
+
+    def _planner_adopt_local_estimates(self, plan, rt):
+        """首次接管：把本系统以前executor_after_start留下started_estimate的进行中项转成可调度run。"""
+        active = self.store.active_adventure_runs(plan["id"])
+        linked = {r["item_id"] for r in active}
+        states = self.store.adventure_state_map()
+        by = {x["id"]: x for x in self.store.catalog["items"]}
+        now = datetime.now().astimezone()
+        for iid, st in states.items():
+            if st["status"] != "exploring" or iid in linked:
+                continue
+            est = (st.get("details") or {}).get("started_estimate") or {}
+            at = parse_time(est.get("at"))
+            item = by.get(iid, {})
+            if at is None or not item.get("duration_seconds"):
+                continue
+            run = self.store.create_adventure_run(plan_id=plan["id"], step_id=None, item_id=iid,
+                                                  started_at=at.isoformat(timespec="seconds"), duration_seconds=item["duration_seconds"],
+                                                  task_id=None, source="adopted_local_estimate",
+                                                  details={"reason": "接管以前系统记录的进行中探险", "adopted_at": now.isoformat(timespec="seconds")})
+            if at + timedelta(seconds=item["duration_seconds"]) <= now:
+                self.store.update_adventure_run(run["id"], status="due")
+            rt.log(f"  [规划接管] {iid} {item.get('name')}：采用历史开始时间{at.isoformat(timespec='seconds')}，预计{run['due_at']}到期")
+
+    def _run_adventure_plan_cycle(self, task: dict, rt: TaskRuntime) -> dict:
+        """到期自动周期：OpenGame→领取→更新runs→动态派发→安全关机/下次唤醒。"""
+        from .device_power import shutdown_mumu, stop_game
+        from .modules.open_game import OpenGame
+        plan = self.store.current_adventure_plan()
+        pid = (task.get("payload") or {}).get("plan_id")
+        if not plan or (pid and plan["id"] != pid) or plan["status"] not in ("active", "paused", "needs_attention"):
+            self.store.set_planner_state(phase="idle", pending_task_id=None, current_task_id=None)
+            return {"skipped": True, "reason": "no_active_plan"}
+        plan_id = plan["id"]
+        settings = plan.get("settings", {})
+        cfg = self._planner_config()
+        result = {"plan_id": plan_id, "claimed": [], "started": [], "runs": [], "evaluated_at": now_iso()}
+        ctx = None
+        cycle_error = None
+        try:
+            rt.progress(3, "探险周期：启动/接管MuMu与游戏")
+            ctx = self._make_ctx(rt)
+            ctx.ensure_device()
+            if not OpenGame(ctx).run():
+                raise StepError("到期周期未能到稳定主界面")
+            rt.progress(20, "探险周期：接管已有记录并领取到期奖励")
+            self._planner_adopt_local_estimates(plan, rt)
+            due_runs = [r for r in self.store.active_adventure_runs(plan_id)
+                        if (parse_time(r["due_at"]) or datetime.now().astimezone()) <= datetime.now().astimezone()]
+            for r in due_runs:
+                if r["status"] in ("exploring", "starting"):
+                    self.store.update_adventure_run(r["id"], status="due")
+            if plan["status"] in ("active", "paused") and due_runs:
+                claim_result = self._run_adventure_claim(dict(task, payload={}), rt)
+                result["claim_result"] = {k: claim_result.get(k) for k in ("claimed_ids", "reconciled_ids", "skipped_ids", "ad_watched")}
+                states = self.store.adventure_state_map()
+                for r in self.store.active_adventure_runs(plan_id):
+                    if r["status"] in ("due", "claiming") and states.get(r["item_id"], {}).get("status") == "available":
+                        details = dict(r.get("details") or {})
+                        details["claim"] = "confirmed_available_after_claim_cycle"
+                        self.store.update_adventure_run(r["id"], status="claimed", claimed_at=now_iso(), finished_at=now_iso(), details=details)
+                        result["claimed"].append(r["item_id"])
+            rt.progress(50, "探险周期：核对空闲小队并动态续排")
+            still_due = [r for r in self.store.active_adventure_runs(plan_id) if r["status"] in ("due", "claiming") or
+                         (r["status"] == "exploring" and (parse_time(r["due_at"]) or datetime.now().astimezone()) <= datetime.now().astimezone())]
+            if plan["status"] == "active" and not still_due:
+                states = self.store.adventure_state_map()
+                active_runs = self.store.active_adventure_runs(plan_id)
+                blocked = {r["item_id"] for r in active_runs}
+                blocked |= {iid for iid, st in states.items() if st["status"] in ("exploring", "completed")}
+                idle = int(self.store.get_meta("idle_squads", "0"))
+                usable = {iid: (max(0, int(st["remaining_attempts"])) if st.get("remaining_attempts") is not None and st["status"] == "available" else 0)
+                          for iid, st in states.items()}
+                planned = self.store.list_adventure_plan_steps(plan_id, "planned")
+                chosen = choose_dispatch(planned, blocked, idle, usable, allow_fallback=settings.get("allow_fallback", True))
+                if chosen:
+                    ids = [s["item_id"] for s in chosen]
+                    rt.log("🧭 动态派发：" + "、".join(f"{s['name'] or s['item_id']}({s['duration']})" for s in chosen)
+                           + f"；当前空闲小队{idle}，同植物互斥" + ("，使用补位池" if any(s["is_fallback"] for s in chosen) else ""))
+                    explored = None
+                    try:
+                        explored = self._run_adventure_explore(dict(task, payload={"item_ids": ids}), rt)
+                        started_ids = explored.get("started", [])
+                    except Exception as exc:
+                        # 部分已开始的情况：只认屏/DB已写exploring的，不把失败者记active。
+                        started_ids = [iid for iid in ids if self.store.adventure_state_map()[iid]["status"] == "exploring"]
+                        for iid in started_ids:
+                            rt.log(f"  [规划对账] {iid} 在异常前已确认exploring，仍记入运行账本", level="warning")
+                        cycle_error = f"续排部分失败：{exc}"
+                    states_after = self.store.adventure_state_map()
+                    for step in chosen:
+                        iid = step["item_id"]
+                        if iid not in started_ids:
+                            continue
+                        est = (states_after[iid].get("details") or {}).get("started_estimate") or {}
+                        started_at = est.get("at") or now_iso()
+                        run = self.store.create_adventure_run(plan_id=plan_id, step_id=step["id"], item_id=iid,
+                                                               started_at=started_at, duration_seconds=int(step["duration_seconds"]),
+                                                               task_id=task["id"])
+                        result["started"].append({"run_id": run["id"], "item_id": iid, "name": step.get("name"),
+                                                  "due_at": run["due_at"], "duration": step.get("duration"),
+                                                  "fallback": step.get("is_fallback")})
+                        result["runs"].append(run)
+                    if cycle_error:
+                        raise StepError(cycle_error)
+            # 计算下一唤醒；有未出发但外部占用未知时给出需处理，不无限开关机。
+            plan_after = self.store.current_adventure_plan()
+            active_after = self.store.active_adventure_runs(plan_id)
+            planned_after = self.store.list_adventure_plan_steps(plan_id, "planned")
+            now = datetime.now().astimezone()
+            if plan_after and plan_after["status"] == "active" and not active_after and not planned_after:
+                self.store.set_adventure_plan_status("completed", plan_id=plan_id)
+                self.store.set_planner_state(phase="completed", next_wake_at=None, pending_task_id=None,
+                                              current_task_id=None, last_success_at=now.isoformat(timespec="seconds"),
+                                              last_result={"claimed": len(result["claimed"]), "started": len(result["started"])})
+                result["plan_completed"] = True
+                rt.log("✅ 探险计划全部步骤已完成并领取完毕", level="success")
+            elif still_due:
+                oldest = min(still_due, key=lambda r: r["due_at"])
+                overdue = (now - parse_time(oldest["due_at"])).total_seconds()
+                if overdue > cfg["max_late_minutes"] * 60:
+                    msg = f"到期后等待超过{cfg['max_late_minutes']:g}分钟仍未完成：{oldest['item_id']} {oldest['due_at']}"
+                    self.store.set_adventure_plan_status("needs_attention", plan_id=plan_id, error=msg)
+                    self.store.set_planner_state(phase="needs_attention", next_wake_at=None, pending_task_id=None, current_task_id=None, last_error=msg)
+                    rt.log("⚠ " + msg + "；停止自动重试，请在游戏确认后恢复计划。", level="warning")
+                else:
+                    nxt = now + timedelta(seconds=cfg["retry_seconds"])
+                    self.store.set_planner_state(phase="waiting_retry", next_wake_at=nxt.isoformat(timespec="seconds"),
+                                                  pending_task_id=None, current_task_id=None)
+                    result["next_wake_at"] = nxt.isoformat(timespec="seconds"); result["retry_due"] = True
+                    rt.log(f"⏳ 到期项尚未显示已完成（可能计时刚到/界面慢）：不盲领，{cfg['retry_seconds']:g}秒后重查", level="warning")
+            elif active_after:
+                nxt = min(parse_time(r["due_at"]) for r in active_after)
+                self.store.set_planner_state(phase="waiting", next_wake_at=nxt.isoformat(timespec="seconds"),
+                                              pending_task_id=None, current_task_id=None, last_success_at=now.isoformat(timespec="seconds"),
+                                              last_result={"claimed": len(result["claimed"]), "started": len(result["started"])})
+                result["next_wake_at"] = nxt.isoformat(timespec="seconds")
+                rt.log(f"⏰ 下一唤醒：{nxt.isoformat(timespec='seconds')}（有{len(active_after)}条进行中）")
+            elif plan_after and plan_after["status"] == "paused":
+                self.store.set_planner_state(phase="paused", next_wake_at=None, pending_task_id=None, current_task_id=None)
+                result["paused"] = True
+                rt.log("⏸ 探险计划已暂停：不再派新任务；已出发的探险仍保留在游戏里。")
+            elif planned_after:
+                msg = "计划仍有待命步骤，但当前没有可调度的空闲小队（可能是外部/手工开始且没有本地计时）"
+                self.store.set_adventure_plan_status("needs_attention", plan_id=plan_id, error=msg)
+                self.store.set_planner_state(phase="needs_attention", next_wake_at=None, pending_task_id=None, current_task_id=None, last_error=msg)
+                rt.log("⚠ " + msg + "；请先领取或在界面恢复/重排计划。", level="warning")
+            else:
+                self.store.set_planner_state(phase="paused", next_wake_at=None, pending_task_id=None, current_task_id=None)
+            # 自动关机：只在正常完成本周期的设备操作后执行；若有设备错误把现场留给你。
+            if settings.get("auto_shutdown", True):
+                stop = stop_game(ctx)
+                power = shutdown_mumu(self.config, log=rt.log)
+                result["power"] = {"game_stop": stop, "mumu_shutdown": power}
+                if power.get("ok"):
+                    rt.log("⏻ 本周期的领取/续排已落库，MuMu已请求关闭；等待下一到期时间自动开机。", level="success")
+                else:
+                    rt.log("⚠ 自动关闭MuMu未确认，计划仍会按到期时间尝试；请检查模拟器。", level="warning")
+            return result
+        except Exception as exc:
+            cycle_error = str(exc)
+            self.store.set_adventure_plan_status("needs_attention", plan_id=plan_id, error=cycle_error)
+            self.store.set_planner_state(phase="needs_attention", next_wake_at=None, pending_task_id=None,
+                                          current_task_id=None, last_error=cycle_error)
+            rt.log(f"⚠ 自动探险周期未完成：{exc}；不盲目继续开关机，计划需处理。已出发的探险仍保留，稍后可恢复对账。", level="warning")
+            raise
+        finally:
+            try:
+                self._planner_maybe_resume_coinfarm(rt)
+            except Exception as exc:
+                rt.log(f"警告：恢复被抢占的金币任务失败：{exc}", level="warning")
+
+    def _planner_maybe_resume_coinfarm(self, rt):
+        state = self.store.get_planner_state()
+        tid = state.get("preempted_task_id")
+        if not tid:
+            return
+        t = self.store.get_task(tid)
+        if not t or t["status"] in ("queued", "running", "cancel_requested"):
+            return
+        plan = self.store.current_adventure_plan()
+        settings = (plan or {}).get("settings", {})
+        preempted = bool(t.get("preempt_requested"))
+        if not preempted or not settings.get("resume_interrupted", True) or settings.get("preempt_coinfarm", True) is False:
+            self.store.set_planner_state(preempted_task_id=None)
+            return
+        if t["status"] == "cancelled" and t.get("result"):
+            requested = int((t.get("payload") or {}).get("rounds", 0) or 0)
+            completed = int(t["result"].get("completed_rounds") or 0)
+            remaining = max(0, requested - completed) if requested > 0 else 0
+            if requested > 0 and remaining <= 0:
+                self.store.set_planner_state(preempted_task_id=None)
+                return
+            nt = self.store.create_task("coinfarm", "run", {"rounds": remaining, "resume_of": tid}, priority=45)
+            self.store.set_planner_state(preempted_task_id=None, resumed_task_id=nt["id"])
+            self.worker.wake()
+            rt.log(f"▶ 已创建金币工坊续跑段 `{nt['id']}`：原任务 `{tid}` 已完成{completed}轮，本次继续{remaining if remaining else 0}轮"
+                   f"{'（连续模式）' if remaining == 0 else ''}", level="success")
+        else:
+            self.store.set_planner_state(preempted_task_id=None)
+
     # ------------------------------------------------------------ registration
 
     def _register_features(self):
@@ -107,9 +468,11 @@ class AppService:
                     ActionSpec("scan", "扫描全部探险状态", "逐页滚动并重新识别 40 项状态，只读不点开始。"),
                     ActionSpec("explore", "按选择开始探险", "用户选择可开始且有空闲小队的植物后串行执行。"),
                     ActionSpec("claim", "快速领取已完成奖励", "按本系统启动时间+冒险时长预测到期项，只访问命中位置；点完成横幅后直接点紫色完成探险，不观看广告；来源未知才回退全量扫描。"),
+                    ActionSpec("plan_cycle", "执行探险计划自动周期", "系统调度使用：到期启动MuMu、领奖、按动态队列续排、关闭设备。"),
                 ),
             ),
-            {"scan": self._run_adventure_scan, "explore": self._run_adventure_explore, "claim": self._run_adventure_claim},
+            {"scan": self._run_adventure_scan, "explore": self._run_adventure_explore, "claim": self._run_adventure_claim,
+             "plan_cycle": self._run_adventure_plan_cycle},
         )
         r.register(
             FeatureSpec(
@@ -351,7 +714,14 @@ class AppService:
                 starting_balance=prev_balance,
             )
             result = controller.run(rounds=rounds)
-            status = "stopped" if result.get("stopped_by_user") else "completed"
+            interrupted_by_planner = self.store.is_preempt_requested(tid)
+            result["interrupted_by_planner"] = interrupted_by_planner
+            if (task.get("payload") or {}).get("resume_of"):
+                result["resume_of"] = task["payload"]["resume_of"]
+            status = ("paused_for_adventure" if interrupted_by_planner else "stopped") if result.get("stopped_by_user") else "completed"
+            if interrupted_by_planner:
+                result["paused_segment_rounds_completed"] = result.get("completed_rounds", 0)
+                rt.log("⏸ 金币工坊已在当前轮稳定结算点暂停，将由探险调度器在完成领取/续排后续跑剩余轮数。", level="warning")
             self.store.update_coinfarm_run(
                 tid, status=status, finished_at=now_iso(),
                 rounds_requested=rounds, rounds_completed=result.get("completed_rounds", 0),
@@ -615,6 +985,7 @@ class AppService:
             "tasks": self.store.list_tasks(limit=15),
             "signin": signin_info,
             "log_retention": self.log_retention_state,
+            "adventure_planning": self.adventure_plan_payload(),
             "coinfarm": {
                 "latest_run": coinfarm_latest,
                 "history": self.store.list_coinfarm_runs(limit=6),

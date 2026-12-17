@@ -83,6 +83,15 @@ const claimDom = {
   badge: $("#claimBadge"), hint: $("#claimHint"), candidates: $("#claimCandidates"),
   button: $("#btnClaim"), label: $("#btnClaimText"), note: $("#btnClaimNote"),
 };
+const plannerDom = {
+  status: $("#plannerStatus"), item: $("#plannerItem"), count: $("#plannerCount"), priority: $("#plannerPriority"),
+  fallback: $("#plannerFallback"), add: $("#plannerAdd"), recommend: $("#plannerRecommend"),
+  autoShutdown: $("#plannerAutoShutdown"), preempt: $("#plannerPreempt"), resume: $("#plannerResume"),
+  allowFallback: $("#plannerAllowFallback"), power: $("#plannerPower"), next: $("#plannerNext"),
+  steps: $("#plannerSteps"), runs: $("#plannerRuns"), scheduler: $("#plannerScheduler"),
+  start: $("#plannerStart"), pause: $("#plannerPause"), resumePlan: $("#plannerResumePlan"), cancel: $("#plannerCancel"),
+};
+let plannerItemsBuilt = false;
 const signinDom = {
   view: $("#signinView"), state: $("#signinState"), title: $("#signinTitle"), hint: $("#signinHint"),
   button: $("#btnSignin"), buttonText: $("#btnSigninText"), history: $("#signinHistoryList"), date: $("#signinDateSeal"),
@@ -365,7 +374,7 @@ function taskTitle(t) {
   const names = { adventure: "植物探险", game: "设备与游戏", coinfarm: "金币工坊", signin: "每日签到" };
   const actions = t.feature === "signin"
     ? { run: "自适应月历签到" }
-    : { scan: "同步探险状态", explore: "开始所选探险", claim: "快速领取已完成奖励", open_game: "打开游戏到主界面", run: "开始刷金币" };
+    : { scan: "同步探险状态", explore: "开始所选探险", claim: "快速领取已完成奖励", plan_cycle: "执行到期探险周期", open_game: "打开游戏到主界面", run: "开始刷金币" };
   return `${names[t.feature] || t.feature} · ${actions[t.action] || t.action}`;
 }
 
@@ -426,7 +435,7 @@ function renderTask() {
 /* ───────────── 金币工坊：视图切换、运行读数和实况流水 ───────────── */
 const RUN_STATUS = {
   running: ["运行中", "is-running"], completed: ["已完成", "is-completed"],
-  stopped: ["已安全停止", "is-stopped"], failed: ["失败", "is-failed"],
+  stopped: ["已安全停止", "is-stopped"], paused_for_adventure: ["探险到期 · 待续跑", "is-paused"], failed: ["失败", "is-failed"],
 };
 
 function formatCoins(value) {
@@ -755,6 +764,105 @@ function renderClaim() {
   claimDom.note.textContent = fallback ? "来源未知 · 先全量扫描复核" : "按时间预测快速定位 · 直接完成 · 不看广告";
 }
 
+function plannerItemMeta(id) {
+  const adv = overview && overview.adventure;
+  return (adv && adv.items || []).find((x) => x.id === id) || { name: id, duration: "?" };
+}
+
+function plannerPlanned(info) {
+  const plan = info && info.plan;
+  return (plan && plan.steps || []).filter((s) => s.state === "planned")
+    .map((s) => ({ item_id: s.item_id, priority: Number(s.priority) || 0, is_fallback: !!s.is_fallback }));
+}
+
+function plannerSettings() {
+  return {
+    auto_shutdown: plannerDom.autoShutdown.checked, preempt_coinfarm: plannerDom.preempt.checked,
+    resume_interrupted: plannerDom.resume.checked, allow_fallback: plannerDom.allowFallback.checked,
+  };
+}
+
+function renderPlanner() {
+  if (!overview || !plannerDom.status) return;
+  const info = overview.adventure_planning || {};
+  const plan = info.plan;
+  const adv = overview.adventure || {};
+  if (!plannerItemsBuilt) {
+    plannerDom.item.innerHTML = (adv.items || []).slice().sort((a, b) => a.ordinal - b.ordinal)
+      .map((it) => `<option value="${esc(it.id)}">#${pad2(it.ordinal)} ${esc(it.name)} · ${esc(it.duration)} · ${it.status === "available" ? "余" + (it.remaining_attempts ?? "?") + "次" : esc((STATUS[it.status] || {}).label || it.status)}</option>`).join("");
+    plannerItemsBuilt = true;
+  }
+  const labels = { planning: ["待启动", "is-idle"], active: ["运行中", "is-active"], paused: ["已暂停派发", "is-warn"],
+    needs_attention: ["需处理", "is-warn"], completed: ["已完成", "is-good"], cancelled: ["已取消", "is-idle"] };
+  const st = plan ? (labels[plan.status] || [plan.status, "is-idle"]) : ["无计划", "is-idle"];
+  plannerDom.status.textContent = st[0];
+  plannerDom.status.className = `planner-status ${st[1]}`;
+  const settings = plan && plan.settings || { auto_shutdown: true, preempt_coinfarm: true, resume_interrupted: true, allow_fallback: true };
+  plannerDom.autoShutdown.checked = settings.auto_shutdown !== false;
+  plannerDom.preempt.checked = settings.preempt_coinfarm !== false;
+  plannerDom.resume.checked = settings.resume_interrupted !== false;
+  plannerDom.allowFallback.checked = settings.allow_fallback !== false;
+  plannerDom.power.textContent = info.sleep_guard_active ? "Windows空闲防睡眠：已开启（允许关显示器）" : "待命：不阻止系统睡眠";
+  const state = info.scheduler || {};
+  const phases = { idle: "空闲", queued: "已排入设备任务", running: "正在执行自动周期", waiting: "等待下一到期时间",
+    waiting_retry: "到期未完成，准备重查", preempt_requested: "等待金币安全暂停", paused: "已暂停派发", completed: "计划全部完成", needs_attention: "需人工处理" };
+  const phaseText = phases[state.phase] || "等待指令";
+  plannerDom.scheduler.textContent = `调度器：${phaseText}` + (state.next_wake_at ? ` · 下次 ${formatTime(state.next_wake_at, true)}` : "");
+  if (plan && plan.status === "needs_attention") {
+    plannerDom.next.textContent = `⚠ 需处理：${settings.last_error || "自动周期未完成"}。已出发的探险仍在游戏里；核对后用“恢复计划”重新对账。`;
+  } else if (plan && ["active", "paused"].includes(plan.status) && state.next_wake_at) {
+    plannerDom.next.textContent = `⏰ 预计下一次自动操作：${formatTime(state.next_wake_at, true)}（${phaseText}）。计划期间只需保持控制台运行和电脑可运行，MuMu/游戏可关闭。`;
+  } else if (plan && plan.status === "completed") {
+    plannerDom.next.textContent = "✅ 这个计划已全部执行并领取完毕。可以继续添加步骤创建新计划。";
+  } else if (plan && plan.status === "cancelled") {
+    plannerDom.next.textContent = "计划已取消；已经出发的探险不会撤销，仍可在游戏/手动扫描中处理。";
+  } else {
+    plannerDom.next.textContent = "添加目标并点击“开始自动计划”：会立即领取已完成、按空闲小队派发，然后关闭MuMu等下一次到期。";
+  }
+  const steps = plan && plan.steps || [];
+  const planned = steps.filter((s) => s.state === "planned");
+  const stepState = { planned: ["待命", ""], active: ["已出发", "is-active"], done: ["已完成", "is-done"], cancelled: ["已取消", "is-done"] };
+  plannerDom.steps.innerHTML = steps.length ? steps.map((s) => {
+    const editable = s.state === "planned";
+    const pi = planned.findIndex((x) => x.id === s.id);
+    const ss = stepState[s.state] || [s.state, ""];
+    return `<div class="planner-step ${s.is_fallback ? "is-fallback" : ""} ${ss[1]}">
+      <span class="planner-step-seq">${String(planned.includes(s) ? pi + 1 : "·").padStart(2, "0")}</span>
+      <span class="planner-step-name">${esc(s.name || s.item_id)}<small>${esc(s.duration || "?")}</small></span>
+      <span class="planner-step-prio">P${s.priority}${s.is_fallback ? " · 补位" : ""}</span>
+      <span class="planner-step-state">${esc(ss[0])}</span>
+      <span class="planner-step-btns"><button type="button" data-planner-move="up" data-step-id="${s.id}" ${!editable || pi <= 0 ? "disabled" : ""} title="上移">↑</button><button type="button" data-planner-move="down" data-step-id="${s.id}" ${!editable || pi >= planned.length - 1 ? "disabled" : ""} title="下移">↓</button><button type="button" data-planner-delete="${s.id}" ${!editable ? "disabled" : ""} title="移除待命步骤">×</button></span>
+    </div>`;
+  }).join("") : `<p class="planner-empty">还没有步骤。先点上方同步探险状态，再选择植物、次数和优先级。</p>`;
+  const runLabels = { starting: "准备中", exploring: "探险中", due: "到期待领取", claiming: "领取中", claimed: "已领取", failed: "失败", cancelled: "已取消" };
+  const runs = info.recent_runs || [];
+  plannerDom.runs.innerHTML = runs.length ? runs.slice(0, 12).map((r) => `<span class="planner-run-chip is-${esc(r.status)}"><b>${esc(plannerItemMeta(r.item_id).name)}</b>${esc(runLabels[r.status] || r.status)} · ${esc(formatTime(r.claimed_at || r.finished_at || r.due_at, true))}${r.source === "adopted_local_estimate" ? " · 历史接管" : ""}</span>`).join("") : `<span class="planner-empty">暂无运行记录</span>`;
+  const status = plan && plan.status;
+  plannerDom.start.disabled = !plan || !planned.length || status === "active";
+  plannerDom.pause.disabled = status !== "active";
+  plannerDom.resumePlan.disabled = !["paused", "needs_attention"].includes(status);
+  plannerDom.cancel.disabled = !["planning", "active", "paused", "needs_attention"].includes(status);
+}
+
+async function plannerSave(steps, message) {
+  try {
+    await api("/api/adventure-plans/save", { method: "POST", body: JSON.stringify({ steps, settings: plannerSettings() }) });
+    if (message) toast(message, "success");
+    await refreshData(true);
+  } catch (err) { toast(err.message, "error"); await refreshData(true); }
+}
+
+async function plannerAction(action, message) {
+  const info = overview && overview.adventure_planning || {};
+  const plan = info.plan;
+  if (!plan) { toast("还没有探险计划。", "error"); return; }
+  try {
+    await api(`/api/adventure-plans/${action}`, { method: "POST", body: JSON.stringify({ plan_id: plan.id }) });
+    toast(message, "success");
+    await refreshData(false);
+  } catch (err) { toast(err.message, "error"); await refreshData(true); }
+}
+
 function renderAll() {
   if (!overview) return;
   renderHeader();
@@ -768,6 +876,7 @@ function renderAll() {
   renderCoinfarm();
   renderCoinfarmTask();
   renderClaim();
+  renderPlanner();
   renderSignin();
 }
 
@@ -923,6 +1032,52 @@ function bindEvents() {
   dom.btnStart.addEventListener("click", requestStart);
   dom.btnCancel.addEventListener("click", requestCancel);
   claimDom.button.addEventListener("click", requestClaim);
+  plannerDom.add.addEventListener("click", async () => {
+    const info = overview && overview.adventure_planning || {};
+    const count = Number(plannerDom.count.value);
+    if (!Number.isInteger(count) || count < 1 || count > 30) { toast("加入次数请输入1–30的整数。", "error"); return; }
+    const steps = plannerPlanned(info);
+    for (let i = 0; i < count; i++) steps.push({ item_id: plannerDom.item.value, priority: Number(plannerDom.priority.value), is_fallback: plannerDom.fallback.checked });
+    await plannerSave(steps, `已加入 ${count} 次 ${plannerItemMeta(plannerDom.item.value).name}；相同植物会自动串行等待。`);
+  });
+  plannerDom.recommend.addEventListener("click", async () => {
+    const info = overview && overview.adventure_planning || {};
+    const steps = plannerPlanned(info);
+    if (!steps.length) { toast("先加入至少一个待命步骤。", "error"); return; }
+    try {
+      const data = await api("/api/adventure-plans/recommend", { method: "POST", body: JSON.stringify({ steps }) });
+      await plannerSave(data.steps, "已按推荐规则重排：优先级优先，同优先级长耗时先派；仍可手动↑↓覆盖。");
+    } catch (err) { toast(err.message, "error"); }
+  });
+  plannerDom.steps.addEventListener("click", async (e) => {
+    const btn = e.target.closest("[data-planner-move],[data-planner-delete]");
+    if (!btn || btn.disabled) return;
+    const info = overview && overview.adventure_planning || {};
+    let steps = plannerPlanned(info);
+    if (btn.dataset.plannerDelete) {
+      // planned map与数据库一一对应；删除项优先用后端当前planned顺序定位。
+      const index = info.plan.steps.filter((s) => s.state === "planned").findIndex((s) => String(s.id) === btn.dataset.plannerDelete);
+      if (index >= 0) steps.splice(index, 1);
+      await plannerSave(steps, "已移除该待命步骤。");
+      return;
+    }
+    const ordered = info.plan.steps.filter((s) => s.state === "planned");
+    const index = ordered.findIndex((s) => String(s.id) === btn.dataset.stepId);
+    const target = btn.dataset.plannerMove === "up" ? index - 1 : index + 1;
+    if (index < 0 || target < 0 || target >= steps.length) return;
+    [steps[index], steps[target]] = [steps[target], steps[index]];
+    await plannerSave(steps, "顺序已保存；下一次派发立即按新顺序执行，已出发的不撤回。");
+  });
+  for (const box of [plannerDom.autoShutdown, plannerDom.preempt, plannerDom.resume, plannerDom.allowFallback]) {
+    box.addEventListener("change", async () => {
+      const info = overview && overview.adventure_planning || {};
+      await plannerSave(plannerPlanned(info), "计划设置已保存。");
+    });
+  }
+  plannerDom.start.addEventListener("click", () => plannerAction("start", "探险自动计划已启动：立即对账/派发，之后按到期时间自动执行。"));
+  plannerDom.pause.addEventListener("click", () => plannerAction("pause", "已暂停后续派发；已出发的探险仍会到期自动领取，不会撤回。"));
+  plannerDom.resumePlan.addEventListener("click", () => plannerAction("resume", "探险计划已恢复，将重新核对状态并继续派发。"));
+  plannerDom.cancel.addEventListener("click", () => plannerAction("cancel", "计划已取消；已经出发的探险仍在游戏里，不会撤销。"));
   signinDom.button.addEventListener("click", requestSignin);
   cfDom.start.addEventListener("click", requestCoinfarmStart);
   cfDom.stop.addEventListener("click", requestCoinfarmCancel);

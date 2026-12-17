@@ -95,6 +95,11 @@ class HttpApiTest(unittest.TestCase):
         for token in ("renderOpenGameTask", "实况 · 启动接管", "接管中…", "接管完成",
                       "btnOpenGame.classList.toggle(\"is-busy\"", "可以开始后续任务"):
             self.assertIn(token, app_js)
+        for token in ("renderPlanner", "plannerSave", "adventure_planning", "/api/adventure-plans/recommend",
+                      "探险到期 · 待续跑"):
+            self.assertIn(token, app_js)
+        for token in ('id="adventurePlanner"', 'id="plannerAdd"', 'id="plannerStart"', 'id="plannerPause"', 'id="plannerRuns"', "同一植物同时只能1条"):
+            self.assertIn(token, html)
         css = self.request("/web/styles.css")[2].decode("utf-8")
         self.assertIn(".btn.is-busy", css)
         self.assertIn("@keyframes uiSpin", css)
@@ -149,6 +154,33 @@ class HttpApiTest(unittest.TestCase):
         st, _, raw = self.request(f"/api/tasks/{task['id']}/cancel", "POST", {})
         self.assertEqual(st, 200)
         # 无worker不执行，只验证路由、队列与前端/overview字段。
+
+    def test_adventure_plan_api_draft_recommend_actions(self):
+        body = {"steps": [{"item_id": "adv-002", "priority": 2, "is_fallback": False},
+                          {"item_id": "adv-039", "priority": 2, "is_fallback": False},
+                          {"item_id": "adv-039", "priority": 1, "is_fallback": False}],
+                "settings": {"auto_shutdown": False}}
+        st, _, raw = self.request("/api/adventure-plans/save", "POST", body)
+        self.assertEqual(st, 200, raw)
+        plan = json.loads(raw)["plan"]
+        self.assertEqual((plan["status"], len(plan["steps"]), plan["settings"]["auto_shutdown"]), ("planning", 3, False))
+        # 推荐：P1 adv039(8h)先，然后P2同长adv039副本，再P2 adv002(2h)。
+        st, _, raw = self.request("/api/adventure-plans/recommend", "POST", {"steps": [{"item_id": x["item_id"], "priority": x["priority"]} for x in plan["steps"]]})
+        self.assertEqual(st, 200, raw)
+        rec = json.loads(raw)["steps"]
+        self.assertEqual([(x["item_id"], x["priority"]) for x in rec], [("adv-039", 1), ("adv-039", 2), ("adv-002", 2)])
+        st, _, raw = self.request("/api/adventure-plans/start", "POST", {"plan_id": plan["id"]})
+        self.assertEqual(st, 200, raw)
+        self.assertEqual(json.loads(raw)["plan"]["status"], "active")
+        ov = json.loads(self.request("/api/overview")[2])
+        self.assertEqual(ov["adventure_planning"]["plan"]["status"], "active")
+        self.assertEqual(ov["adventure_planning"]["scheduler"]["phase"], "queued")
+        st, _, raw = self.request("/api/adventure-plans/pause", "POST", {"plan_id": plan["id"]})
+        self.assertEqual(json.loads(raw)["plan"]["status"], "paused")
+        self.request("/api/adventure-plans/resume", "POST", {"plan_id": plan["id"]})
+        st, _, raw = self.request("/api/adventure-plans/cancel", "POST", {"plan_id": plan["id"]})
+        self.assertEqual(json.loads(raw)["plan"]["status"], "cancelled")
+        self.assertTrue(all(x["state"] == "cancelled" for x in json.loads(raw)["plan"]["steps"]))
 
     def test_coinfarm_validation_and_queue(self):
         for bad in (-1, 501, 1.5, "2", True):

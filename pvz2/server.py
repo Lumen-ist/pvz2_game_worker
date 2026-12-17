@@ -166,6 +166,21 @@ class Handler(BaseHTTPRequestHandler):
                     raise ApiError(409, err)
                 task = self.service.submit("adventure", "explore", {"item_ids": checked})
                 self._json(202, {"ok": True, "task": task})
+            elif path == "/api/adventure-plans/save":
+                plan = self.service.adventure_plan_save(body.get("steps", []), name=body.get("name"), settings=body.get("settings"))
+                self._json(200, {"ok": True, "plan": plan})
+            elif path == "/api/adventure-plans/recommend":
+                from .adventure.planner import recommend_order
+                steps = body.get("steps")
+                if steps is None:
+                    plan = self.service.store.current_adventure_plan()
+                    steps = plan["steps"] if plan else []
+                self._json(200, {"ok": True, "steps": recommend_order(steps, self.service.store.catalog)})
+            elif path in ("/api/adventure-plans/start", "/api/adventure-plans/pause", "/api/adventure-plans/resume", "/api/adventure-plans/cancel"):
+                action = path.rsplit("/", 1)[-1]
+                plan = self.service.adventure_plan_action(action, body.get("plan_id"))
+                self.service.worker.wake()
+                self._json(200, {"ok": True, "plan": plan, "planning": self.service.adventure_plan_payload()})
             elif path == "/api/system/open-game":
                 task = self.service.submit("game", "open_game", {})
                 self._json(202, {"ok": True, "task": task})

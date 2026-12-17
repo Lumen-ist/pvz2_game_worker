@@ -34,6 +34,14 @@
     "interval_minutes": 360,
     "initial_delay_seconds": 3
   },
+  "adventure_planner": {
+    "enabled": true,
+    "grace_seconds": 30,
+    "retry_seconds": 45,
+    "max_late_minutes": 20,
+    "poll_seconds": 30,
+    "prevent_sleep": true
+  },
   "popup_guard": {
     "max_dismissals": 20,
     "max_same_attempts": 2,

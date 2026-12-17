@@ -11,7 +11,7 @@ import os
 import sqlite3
 import uuid
 from contextlib import contextmanager
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -127,8 +127,52 @@ class Store:
                     data TEXT NOT NULL DEFAULT '{}',
                     error TEXT
                 );
+                CREATE TABLE IF NOT EXISTS adventure_plans (
+                    id TEXT PRIMARY KEY,
+                    name TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    settings TEXT NOT NULL DEFAULT '{}',
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    completed_at TEXT
+                );
+                CREATE TABLE IF NOT EXISTS adventure_plan_steps (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    plan_id TEXT NOT NULL,
+                    item_id TEXT NOT NULL,
+                    priority INTEGER NOT NULL DEFAULT 2,
+                    is_fallback INTEGER NOT NULL DEFAULT 0,
+                    state TEXT NOT NULL DEFAULT 'planned',
+                    run_id INTEGER,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_plan_steps_plan ON adventure_plan_steps(plan_id,state,id);
+                CREATE TABLE IF NOT EXISTS adventure_runs (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    plan_id TEXT,
+                    step_id INTEGER,
+                    item_id TEXT NOT NULL,
+                    task_id TEXT,
+                    source TEXT NOT NULL DEFAULT 'planner',
+                    status TEXT NOT NULL DEFAULT 'starting',
+                    started_at TEXT NOT NULL,
+                    due_at TEXT NOT NULL,
+                    duration_seconds INTEGER,
+                    finished_at TEXT,
+                    claimed_at TEXT,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    details TEXT NOT NULL DEFAULT '{}'
+                );
+                CREATE INDEX IF NOT EXISTS idx_adventure_runs_status ON adventure_runs(status,due_at);
                 """
             )
+            task_columns = {r["name"] for r in c.execute("PRAGMA table_info(tasks)")}
+            if "priority" not in task_columns:
+                c.execute("ALTER TABLE tasks ADD COLUMN priority INTEGER NOT NULL DEFAULT 0")
+            if "preempt_requested" not in task_columns:
+                c.execute("ALTER TABLE tasks ADD COLUMN preempt_requested INTEGER NOT NULL DEFAULT 0")
             c.execute("INSERT OR IGNORE INTO app_state(key,value) VALUES('idle_squads','4')")
             c.execute("INSERT OR IGNORE INTO app_state(key,value) VALUES('total_squads','4')")
             c.execute(
@@ -428,7 +472,7 @@ class Store:
 
     # -------------------------------------------------------------- tasks
 
-    def create_task(self, feature: str, action: str, payload: dict | None = None) -> dict:
+    def create_task(self, feature: str, action: str, payload: dict | None = None, *, priority: int = 0) -> dict:
         task = {
             "id": uuid.uuid4().hex[:12],
             "feature": feature,
@@ -438,11 +482,12 @@ class Store:
             "progress": 0,
             "current_step": "排队等待设备",
             "created_at": now_iso(),
+            "priority": int(priority),
         }
         with self._conn() as c:
             c.execute(
-                """INSERT INTO tasks(id,feature,action,payload,status,progress,current_step,created_at)
-                   VALUES(:id,:feature,:action,:payload,'queued',0,:current_step,:created_at)""",
+                """INSERT INTO tasks(id,feature,action,payload,status,progress,current_step,created_at,priority)
+                   VALUES(:id,:feature,:action,:payload,'queued',0,:current_step,:created_at,:priority)""",
                 {**task, "payload": _json(task["payload"])},
             )
             c.execute(
@@ -463,7 +508,7 @@ class Store:
     def claim_next_task(self) -> dict | None:
         with self._conn() as c:
             c.execute("BEGIN IMMEDIATE")
-            row = c.execute("SELECT * FROM tasks WHERE status='queued' ORDER BY created_at,rowid LIMIT 1").fetchone()
+            row = c.execute("SELECT * FROM tasks WHERE status='queued' ORDER BY priority DESC,created_at,rowid LIMIT 1").fetchone()
             if row is None:
                 return None
             c.execute(
@@ -481,6 +526,8 @@ class Store:
             except Exception:
                 d[k] = {} if k == "payload" else None
         d["cancel_requested"] = bool(d.get("cancel_requested"))
+        d["preempt_requested"] = bool(d.get("preempt_requested", 0))
+        d["priority"] = int(d.get("priority") or 0)
         return d
 
     def get_task(self, task_id: str, with_events: bool = False) -> dict | None:
@@ -557,14 +604,14 @@ class Store:
             status = row["status"]
             if status == "queued":
                 c.execute(
-                    "UPDATE tasks SET status='cancelled',cancel_requested=1,finished_at=?,current_step='已取消（尚未执行）' WHERE id=?",
+                    "UPDATE tasks SET status='cancelled',cancel_requested=1,preempt_requested=0,finished_at=?,current_step='已取消（尚未执行）' WHERE id=?",
                     (now_iso(), task_id),
                 )
                 c.execute("INSERT INTO task_events(task_id,ts,level,message) VALUES(?,?,?,?)",
                           (task_id, now_iso(), "warning", "排队任务已取消"))
                 return {"ok": True, "status": "cancelled"}
             if status == "running":
-                c.execute("UPDATE tasks SET cancel_requested=1,status='cancel_requested' WHERE id=?", (task_id,))
+                c.execute("UPDATE tasks SET cancel_requested=1,preempt_requested=0,status='cancel_requested' WHERE id=?", (task_id,))
                 c.execute("INSERT INTO task_events(task_id,ts,level,message) VALUES(?,?,?,?)",
                           (task_id, now_iso(), "warning", "收到取消请求：当前原子步骤完成后停止"))
                 return {"ok": True, "status": "cancel_requested"}
@@ -574,6 +621,197 @@ class Store:
         with self._conn() as c:
             row = c.execute("SELECT cancel_requested FROM tasks WHERE id=?", (task_id,)).fetchone()
         return bool(row and row["cancel_requested"])
+
+    def is_preempt_requested(self, task_id: str) -> bool:
+        with self._conn() as c:
+            row = c.execute("SELECT preempt_requested FROM tasks WHERE id=?", (task_id,)).fetchone()
+        return bool(row and row["preempt_requested"])
+
+    def request_preemption(self, task_id: str, reason: str) -> dict:
+        """调度器到期抢占：与用户取消共用协作停止位，但单独标记原因。"""
+        with self._conn() as c:
+            row = c.execute("SELECT status,preempt_requested FROM tasks WHERE id=?", (task_id,)).fetchone()
+            if row is None:
+                return {"ok": False, "error": "任务不存在"}
+            if row["status"] not in ("running", "cancel_requested"):
+                return {"ok": False, "error": f"任务当前状态 {row['status']} 不能抢占"}
+            if row["preempt_requested"]:
+                return {"ok": True, "already": True, "status": row["status"]}
+            new_status = "cancel_requested" if row["status"] == "running" else row["status"]
+            c.execute("UPDATE tasks SET cancel_requested=1,preempt_requested=1,status=? WHERE id=?", (new_status, task_id))
+            c.execute("INSERT INTO task_events(task_id,ts,level,message) VALUES(?,?,?,?)",
+                      (task_id, now_iso(), "warning", reason))
+        return {"ok": True, "status": new_status}
+
+    # ---------------------------------------------------- adventure planning
+
+    def _plan_row(self, row):
+        d = dict(row)
+        try:
+            d["settings"] = json.loads(d.get("settings") or "{}")
+        except Exception:
+            d["settings"] = {}
+        return d
+
+    def _plan_step_row(self, row):
+        d = dict(row)
+        d["priority"] = int(d.get("priority", 2))
+        d["is_fallback"] = bool(d.get("is_fallback"))
+        item = next((x for x in self.catalog["items"] if x["id"] == d["item_id"]), None)
+        if item:
+            d.update(name=item.get("name"), title=item.get("title"),
+                     duration_seconds=item.get("duration_seconds"), duration=item.get("duration"))
+        return d
+
+    def _run_row(self, row):
+        d = dict(row)
+        try:
+            d["details"] = json.loads(d.get("details") or "{}")
+        except Exception:
+            d["details"] = {}
+        return d
+
+    def current_adventure_plan(self, include_finished=False):
+        with self._conn() as c:
+            rows = c.execute("SELECT * FROM adventure_plans ORDER BY updated_at DESC,rowid DESC").fetchall()
+        for row in rows:
+            plan = self._plan_row(row)
+            if include_finished or plan["status"] in ("planning", "active", "paused", "needs_attention"):
+                plan["steps"] = self.list_adventure_plan_steps(plan["id"])
+                return plan
+        return self._plan_row(rows[0]) if rows and include_finished else None
+
+    def list_adventure_plan_steps(self, plan_id: str, state: str | None = None):
+        with self._conn() as c:
+            if state is None:
+                rows = c.execute("SELECT * FROM adventure_plan_steps WHERE plan_id=? ORDER BY id", (plan_id,)).fetchall()
+            else:
+                rows = c.execute("SELECT * FROM adventure_plan_steps WHERE plan_id=? AND state=? ORDER BY id", (plan_id, state)).fetchall()
+        return [self._plan_step_row(r) for r in rows]
+
+    def save_adventure_plan(self, steps: list[dict], *, name: str | None = None, settings: dict | None = None):
+        """保存可编辑的planned步骤。active/completed步骤及已有运行不因重新排序被删改。"""
+        ts = now_iso()
+        with self._conn() as c:
+            c.execute("BEGIN IMMEDIATE")
+            row = c.execute("SELECT * FROM adventure_plans WHERE status IN ('planning','active','paused','needs_attention') ORDER BY updated_at DESC,rowid DESC LIMIT 1").fetchone()
+            if row is None:
+                pid = "plan-" + uuid.uuid4().hex[:10]
+                c.execute("INSERT INTO adventure_plans(id,name,status,settings,created_at,updated_at) VALUES(?,?,?,?,?,?)",
+                          (pid, name or datetime.now().astimezone().strftime("%m月%d日探险计划"), "planning", _json(settings or {}), ts, ts))
+            else:
+                pid = row["id"]
+                merged = self._plan_row(row)["settings"]
+                merged.update(settings or {})
+                new_status = "planning" if row["status"] == "needs_attention" else row["status"]
+                c.execute("UPDATE adventure_plans SET name=?,settings=?,status=?,updated_at=? WHERE id=?",
+                          (name or row["name"], _json(merged), new_status, ts, pid))
+            c.execute("DELETE FROM adventure_plan_steps WHERE plan_id=? AND state='planned'", (pid,))
+            for s in steps:
+                c.execute(
+                    """INSERT INTO adventure_plan_steps(plan_id,item_id,priority,is_fallback,state,created_at,updated_at)
+                       VALUES(?,?,?,?, 'planned',?,?)""",
+                    (pid, s["item_id"], int(s.get("priority", 2)), int(bool(s.get("is_fallback"))), ts, ts),
+                )
+        return self.current_adventure_plan()
+
+    def set_adventure_plan_status(self, status: str, *, plan_id: str | None = None, error: str | None = None):
+        ts = now_iso()
+        with self._conn() as c:
+            plan = (self._plan_row(c.execute("SELECT * FROM adventure_plans WHERE id=?", (plan_id,)).fetchone())
+                    if plan_id else self.current_adventure_plan())
+            if not plan:
+                raise KeyError("当前没有探险计划")
+            settings = plan["settings"]
+            if error is not None:
+                settings["last_error"] = error
+            elif status == "active":
+                settings.pop("last_error", None)
+            completed = ts if status == "completed" else plan.get("completed_at")
+            c.execute("UPDATE adventure_plans SET status=?,settings=?,updated_at=?,completed_at=? WHERE id=?",
+                      (status, _json(settings), ts, completed, plan["id"]))
+            if status == "cancelled":
+                c.execute("UPDATE adventure_plan_steps SET state='cancelled',updated_at=? WHERE plan_id=? AND state='planned'", (ts, plan["id"]))
+            elif status == "paused":
+                # 暂停只阻止新派发，不取消已出发/待领取的探险。
+                pass
+        # 终态(cancelled/completed)也要返回刚才更新的计划，不能只查“当前开放计划”。
+        with self._conn() as c:
+            row = c.execute("SELECT * FROM adventure_plans WHERE id=?", (plan["id"],)).fetchone()
+        result = self._plan_row(row)
+        result["steps"] = self.list_adventure_plan_steps(plan["id"])
+        return result
+
+    def create_adventure_run(self, *, plan_id: str | None, step_id: int | None, item_id: str,
+                             started_at: str, duration_seconds: int, task_id: str | None = None,
+                             status: str = "exploring", details: dict | None = None, source: str = "planner"):
+        start = datetime.fromisoformat(started_at)
+        due = (start + timedelta(seconds=int(duration_seconds))).isoformat(timespec="seconds")
+        ts = now_iso()
+        with self._conn() as c:
+            c.execute("BEGIN IMMEDIATE")
+            cur = c.execute(
+                """INSERT INTO adventure_runs(plan_id,step_id,item_id,task_id,source,status,started_at,due_at,duration_seconds,created_at,updated_at,details)
+                   VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (plan_id, step_id, item_id, task_id, source, status, started_at, due, int(duration_seconds), ts, ts, _json(details or {})),
+            )
+            rid = cur.lastrowid
+            if step_id is not None:
+                c.execute("UPDATE adventure_plan_steps SET state='active',run_id=?,updated_at=? WHERE id=?", (rid, ts, step_id))
+        with self._conn() as c:
+            return self._run_row(c.execute("SELECT * FROM adventure_runs WHERE id=?", (rid,)).fetchone())
+
+    def update_adventure_run(self, run_id: int, **fields):
+        allowed = {"status", "due_at", "finished_at", "claimed_at", "started_at", "duration_seconds", "task_id", "details"}
+        parts, values = [], []
+        for k, v in fields.items():
+            if k not in allowed:
+                continue
+            if k == "details" and not isinstance(v, str):
+                v = _json(v)
+            parts.append(f"{k}=?")
+            values.append(v)
+        if not parts:
+            return None
+        parts.append("updated_at=?")
+        values.append(now_iso())
+        values.append(run_id)
+        with self._conn() as c:
+            c.execute(f"UPDATE adventure_runs SET {','.join(parts)} WHERE id=?", values)
+            row = c.execute("SELECT * FROM adventure_runs WHERE id=?", (run_id,)).fetchone()
+            if row is not None and fields.get("status") in ("claimed", "failed", "cancelled"):
+                step_state = "done" if fields.get("status") == "claimed" else ("planned" if fields.get("status") == "failed" else "cancelled")
+                # failed运行（如启动失败/领取重试耗尽）把该步骤放回待命，允许恢复计划后重试；claimed则完成。
+                c.execute("UPDATE adventure_plan_steps SET state=?,updated_at=? WHERE run_id=? AND state='active'",
+                          (step_state, now_iso(), run_id))
+        return self._run_row(row) if row else None
+
+    def active_adventure_runs(self, plan_id: str | None = None):
+        with self._conn() as c:
+            if plan_id:
+                rows = c.execute("SELECT * FROM adventure_runs WHERE plan_id=? AND status IN ('starting','exploring','due','claiming') ORDER BY due_at,id", (plan_id,)).fetchall()
+            else:
+                rows = c.execute("SELECT * FROM adventure_runs WHERE status IN ('starting','exploring','due','claiming') ORDER BY due_at,id").fetchall()
+        return [self._run_row(r) for r in rows]
+
+    def list_adventure_runs(self, limit: int = 40):
+        with self._conn() as c:
+            rows = c.execute("SELECT * FROM adventure_runs ORDER BY id DESC LIMIT ?", (int(limit),)).fetchall()
+        return [self._run_row(r) for r in rows]
+
+    def get_planner_state(self) -> dict:
+        try:
+            value = json.loads(self.get_meta("adventure_planner_state", "{}") or "{}")
+            return value if isinstance(value, dict) else {}
+        except Exception:
+            return {}
+
+    def set_planner_state(self, **changes):
+        state = self.get_planner_state()
+        state.update(changes)
+        state["updated_at"] = now_iso()
+        self.set_meta("adventure_planner_state", _json(state))
+        return state
 
     # -------------------------------------------------------------- coinfarm
 

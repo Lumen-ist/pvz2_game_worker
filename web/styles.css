@@ -820,3 +820,59 @@ button.nav-item { font: inherit; }
 .btn.is-busy { color:#ffe3a1; border-color:rgba(255,208,112,.3); background:rgba(255,196,80,.075); }
 .btn.is-busy .icon { animation: uiSpin 1.35s linear infinite; }
 @keyframes uiSpin { to { transform: rotate(360deg); } }
+
+/* ═══════════════════ 植物探险 · 自动规划 ═══════════════════ */
+.planner-panel { margin-bottom: 19px; padding: 20px 22px; border-color: rgba(111,208,190,.17); background: linear-gradient(140deg,rgba(24,52,44,.78),rgba(12,32,27,.82)); }
+.planner-head { display:flex; justify-content:space-between; align-items:flex-start; gap:14px; }
+.planner-heading { display:flex; gap:13px; align-items:flex-start; min-width:0; }
+.planner-orb { width:45px; height:45px; flex:none; display:grid; place-items:center; border-radius:14px; color:#6ee1c0; background:rgba(92,220,183,.1); border:1px solid rgba(111,224,198,.2); }
+.planner-heading h2 { margin:5px 0 5px; color:#eef3df; font-size:19px; }
+.planner-heading p { margin:0; max-width:790px; color:#9cb3a6; font-size:11.5px; line-height:1.75; }
+.planner-status { flex:none; padding:6px 11px; border-radius:9px; background:rgba(79,170,149,.11); border:1px solid rgba(113,221,192,.18); color:#91d9c3; font-size:11px; font-weight:700; }
+.planner-status.is-active { color:#ffdc8d; border-color:rgba(255,208,112,.25); background:rgba(255,190,70,.09); }
+.planner-status.is-good { color:#78e4b2; border-color:rgba(110,230,176,.23); background:rgba(87,218,160,.09); }
+.planner-status.is-warn { color:#ffb18d; border-color:rgba(255,151,110,.25); background:rgba(255,135,94,.08); }
+.planner-builder { display:flex; align-items:flex-end; flex-wrap:wrap; gap:9px; margin-top:17px; padding:12px; border-radius:13px; background:rgba(5,20,16,.31); border:1px solid rgba(188,224,199,.07); }
+.planner-builder label { display:flex; flex-direction:column; gap:5px; color:#829d8f; font-size:10px; font-weight:600; }
+.planner-builder select,.planner-builder input[type=number] { height:34px; border-radius:9px; color:#ecf1dd; background:#102a23; border:1px solid rgba(191,224,201,.16); padding:0 9px; outline:none; }
+.planner-builder select { min-width:160px; max-width:260px; }
+.planner-builder input[type=number] { width:68px; }
+.planner-builder select:focus,.planner-builder input:focus { border-color:rgba(119,224,191,.48); }
+.planner-builder .planner-check { flex-direction:row; align-items:center; height:34px; gap:6px; padding:0 4px; white-space:nowrap; }
+.planner-builder .btn { height:34px; padding:0 13px; font-size:11.5px; }
+.planner-options { display:flex; flex-wrap:wrap; gap:6px 16px; margin-top:11px; align-items:center; }
+.planner-options label { display:inline-flex; align-items:center; gap:5px; font-size:10.5px; color:#93ae9f; cursor:pointer; }
+.planner-options input { accent-color:#6edeb8; }
+.planner-power { margin-left:auto; color:#759385; font-size:10px; }
+.planner-next { margin-top:11px; padding:8px 11px; font:550 11px/1.6 var(--num),var(--font); color:#b9d4c4; border-left:2px solid rgba(108,222,186,.45); background:rgba(80,180,152,.055); border-radius:0 8px 8px 0; }
+.planner-list-wrap,.planner-runs { margin-top:13px; }
+.planner-subhead { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; }
+.planner-subhead b { font-size:12px; color:#d9e5d0; }
+.planner-subhead span { font-size:10px; color:#789385; }
+.planner-steps { margin-top:7px; display:flex; flex-direction:column; gap:4px; }
+.planner-step { display:grid; grid-template-columns:28px minmax(0,1fr) auto auto auto; gap:8px; align-items:center; padding:7px 8px; border-radius:9px; background:rgba(6,21,17,.29); border:1px solid rgba(190,227,200,.055); }
+.planner-step.is-fallback { border-style:dashed; opacity:.86; }
+.planner-step.is-active { border-color:rgba(255,207,112,.15); background:rgba(255,192,80,.04); }
+.planner-step.is-done { opacity:.58; }
+.planner-step-seq { color:#6e8b7d; font:600 10px var(--num); }
+.planner-step-name { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:#e0ead4; font-size:11.5px; }
+.planner-step-name small { margin-left:6px; color:#799588; font-size:10px; }
+.planner-step-prio { color:#9cccb6; font:600 10px var(--num); }
+.planner-step-state { color:#8ca99a; font-size:10px; }
+.planner-step-btns { display:flex; gap:3px; }
+.planner-step-btns button { width:25px; height:24px; display:grid; place-items:center; border-radius:7px; border:1px solid rgba(190,222,200,.1); color:#a5c2b2; background:rgba(12,34,28,.55); cursor:pointer; font-size:11px; }
+.planner-step-btns button:hover:not(:disabled) { color:#ffe29a; border-color:rgba(255,212,120,.26); }
+.planner-step-btns button:disabled { opacity:.22; cursor:default; }
+.planner-actions { display:flex; flex-wrap:wrap; gap:7px; margin-top:13px; }
+.planner-actions .btn { height:34px; padding:0 13px; font-size:11.5px; }
+.planner-actions .btn:disabled { opacity:.35; cursor:not-allowed; }
+.planner-run-list { display:flex; flex-wrap:wrap; gap:6px; margin-top:8px; }
+.planner-run-chip { display:inline-flex; gap:6px; align-items:center; padding:5px 9px; border-radius:8px; background:rgba(7,22,18,.33); border:1px solid rgba(188,224,199,.07); color:#9eb9aa; font-size:10px; }
+.planner-run-chip b { color:#d9e5d0; font-weight:600; }
+.planner-run-chip.is-claimed { color:#76dab0; }
+.planner-run-chip.is-due { color:#ffd684; border-color:rgba(255,206,109,.2); }
+.planner-empty { display:inline-block; margin:0; color:#829c8e; font-size:10.5px; line-height:1.7; }
+.cf-run-tag.is-paused { color:#ffd286; border-color:rgba(255,204,109,.24); background:rgba(255,190,70,.08); }
+.planner-run-chip.is-claimed { color:#76dab0; }
+.planner-run-chip.is-failed { color:#ff9f96; }
+@media(max-width:720px){ .planner-options .planner-power{margin-left:0;width:100%} .planner-step{grid-template-columns:22px minmax(0,1fr) auto} .planner-step-prio,.planner-step-state{display:none} }
