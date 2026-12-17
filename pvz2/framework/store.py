@@ -166,6 +166,17 @@ class Store:
                     details TEXT NOT NULL DEFAULT '{}'
                 );
                 CREATE INDEX IF NOT EXISTS idx_adventure_runs_status ON adventure_runs(status,due_at);
+                CREATE TABLE IF NOT EXISTS friend_like_runs (
+                    task_id TEXT PRIMARY KEY,
+                    status TEXT NOT NULL,
+                    local_date TEXT NOT NULL,
+                    started_at TEXT NOT NULL,
+                    finished_at TEXT,
+                    liked INTEGER NOT NULL DEFAULT 0,
+                    verification TEXT NOT NULL DEFAULT 'pending',
+                    data TEXT NOT NULL DEFAULT '{}',
+                    error TEXT
+                );
                 """
             )
             task_columns = {r["name"] for r in c.execute("PRAGMA table_info(tasks)")}
@@ -466,6 +477,59 @@ class Store:
         with self._conn() as c:
             row = c.execute(
                 "SELECT 1 FROM signin_runs WHERE local_date=? AND status IN ('verified','already_verified','uncertain') LIMIT 1",
+                (local_date,),
+            ).fetchone()
+        return row is not None
+
+    # ----------------------------------------------------------- friend likes
+
+    def start_friend_like_run(self, task_id: str, local_date: str):
+        with self._conn() as c:
+            c.execute(
+                """INSERT OR REPLACE INTO friend_like_runs
+                   (task_id,status,local_date,started_at,liked,verification,data)
+                   VALUES(?, 'running', ?, ?, 0, 'pending', '{}')""",
+                (task_id, local_date, now_iso()),
+            )
+
+    def update_friend_like_run(self, task_id: str, **fields):
+        allowed = {"status", "finished_at", "liked", "verification", "data", "error"}
+        parts, values = [], []
+        for k, v in fields.items():
+            if k not in allowed:
+                continue
+            parts.append(f"{k}=?")
+            values.append(_json(v) if k == "data" and not isinstance(v, str) else v)
+        if not parts:
+            return
+        values.append(task_id)
+        with self._conn() as c:
+            c.execute(f"UPDATE friend_like_runs SET {','.join(parts)} WHERE task_id=?", values)
+
+    def _friend_like_row(self, row):
+        d = dict(row)
+        d["liked"] = bool(d.get("liked"))
+        try:
+            d["data"] = json.loads(d.get("data") or "{}")
+        except Exception:
+            d["data"] = {}
+        return d
+
+    def latest_friend_like_run(self):
+        with self._conn() as c:
+            row = c.execute("SELECT * FROM friend_like_runs ORDER BY started_at DESC, rowid DESC LIMIT 1").fetchone()
+        return self._friend_like_row(row) if row else None
+
+    def list_friend_like_runs(self, limit: int = 8):
+        with self._conn() as c:
+            rows = c.execute("SELECT * FROM friend_like_runs ORDER BY started_at DESC, rowid DESC LIMIT ?", (int(limit),)).fetchall()
+        return [self._friend_like_row(r) for r in rows]
+
+    def friend_like_done_today(self, local_date: str) -> bool:
+        """确认当日已点赞或已发出点击但待人工确认后，同日不重复点。纯前置失败可重试。"""
+        with self._conn() as c:
+            row = c.execute(
+                "SELECT 1 FROM friend_like_runs WHERE local_date=? AND status IN ('verified_liked','already_liked','uncertain') LIMIT 1",
                 (local_date,),
             ).fetchone()
         return row is not None

@@ -168,7 +168,7 @@
     "chk_on":         {"file": "chk_on.png",         "roi": [1600, 900, 1760, 1040]},
     "signin_anchor":  {"file": "signin_anchor.png",  "roi": [1120, 870, 1460, 995]},
     "daily_anchor":   {"file": "daily_anchor.png",   "roi": [800, 500, 1140, 750]},
-    "daily_friend":   {"file": "daily_friend.png",   "roi": [780, 690, 1140, 930]},
+    "daily_friend":   {"file": "daily_friend.png",   "roi": [950, 700, 1380, 930]},
     "friend_anchor":  {"file": "friend_anchor.png",  "roi": [640, 60, 1260, 220]},
     "friend_like_btn": {"file": "friend_like_btn.png", "roi": [1100, 930, 1540, 1070]},
     "adv_anchor":     {"file": "adv_anchor.png",     "roi": [640, 20, 1290, 140]},

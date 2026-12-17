@@ -152,6 +152,9 @@ class Handler(BaseHTTPRequestHandler):
             elif path == "/api/signin/run":
                 task = self.service.submit("signin", "run", {})
                 self._json(202, {"ok": True, "task": task})
+            elif path == "/api/friend-like/run":
+                task = self.service.submit("friend_like", "run", {})
+                self._json(202, {"ok": True, "task": task})
             elif path == "/api/coinfarm/run":
                 cfg = self.service.config.get("coinfarm", {})
                 rounds = body.get("rounds", cfg.get("rounds_default", 0))

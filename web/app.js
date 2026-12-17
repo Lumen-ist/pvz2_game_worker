@@ -96,6 +96,10 @@ const signinDom = {
   view: $("#signinView"), state: $("#signinState"), title: $("#signinTitle"), hint: $("#signinHint"),
   button: $("#btnSignin"), buttonText: $("#btnSigninText"), history: $("#signinHistoryList"), date: $("#signinDateSeal"),
 };
+const friendLikeDom = {
+  view: $("#friendLikeView"), state: $("#friendLikeState"), title: $("#friendLikeTitle"), hint: $("#friendLikeHint"),
+  button: $("#btnFriendLike"), buttonText: $("#btnFriendLikeText"), history: $("#friendLikeHistoryList"), seal: $("#friendLikeSeal"),
+};
 
 function toast(message, type = "info") {
   const el = document.createElement("div");
@@ -371,9 +375,10 @@ function renderSelection() {
 }
 
 function taskTitle(t) {
-  const names = { adventure: "植物探险", game: "设备与游戏", coinfarm: "金币工坊", signin: "每日签到" };
+  const names = { adventure: "植物探险", game: "设备与游戏", coinfarm: "金币工坊", signin: "每日签到", friend_like: "好友点赞" };
   const actions = t.feature === "signin"
     ? { run: "自适应月历签到" }
+    : t.feature === "friend_like" ? { run: "好友一键点赞并回主页" }
     : { scan: "同步探险状态", explore: "开始所选探险", claim: "快速领取已完成奖励", plan_cycle: "执行到期探险周期", open_game: "打开游戏到主界面", run: "开始刷金币" };
   return `${names[t.feature] || t.feature} · ${actions[t.action] || t.action}`;
 }
@@ -460,15 +465,16 @@ function formatElapsed(seconds) {
 }
 
 function setView(view, persist = true) {
-  const target = view === "adventure" || view === "signin" ? view : "coinfarm";
+  const target = ["adventure", "signin", "friend_like"].includes(view) ? view : "coinfarm";
   currentView = target;
   cfDom.view.hidden = target !== "coinfarm";
   if (signinDom.view) signinDom.view.hidden = target !== "signin";
+  if (friendLikeDom.view) friendLikeDom.view.hidden = target !== "friend_like";
   $$("[data-adventure-only]").forEach((el) => { el.hidden = target !== "adventure"; });
   dom.btnRefresh.hidden = target !== "adventure";
   $("#coinTopChip").hidden = target !== "coinfarm";
   $$(".side-nav .nav-item[data-view]").forEach((btn) => btn.classList.toggle("is-active", btn.dataset.view === target));
-  cfDom.crumb.textContent = target === "coinfarm" ? "金币工坊" : target === "signin" ? "每日签到" : "植物探险";
+  cfDom.crumb.textContent = target === "coinfarm" ? "金币工坊" : target === "signin" ? "每日签到" : target === "friend_like" ? "好友点赞" : "植物探险";
   if (persist) {
     try { localStorage.setItem("pvz-console-view", target); } catch (err) { /* 本地存储不可用不影响功能 */ }
     try { history.replaceState(null, "", `#${target}`); } catch (err) { /* file URL 等场景忽略 */ }
@@ -526,6 +532,67 @@ function renderSignin() {
     const claimed = r.claimed ? "本次实际领取" : (r.status === "already_verified" ? "未重复领取" : "未记为已领取");
     return `<div class="signin-run"><div class="signin-run-top"><b>${esc(r.local_date || "—")} · ${esc(labels[r.status] || r.status)}</b><span>${esc(claimed)}</span></div><small>#${esc(r.task_id)} · ${esc(formatTime(r.finished_at || r.started_at, true))} · ${esc(r.verification || "pending")}${(r.data && r.data.evidence && r.data.evidence.length) ? ` · 留证 ${r.data.evidence.length} 张` : ""}</small></div>`;
   }).join("") : `<p class="signin-empty">还没有签到运行记录。点击「执行每日签到」后，每一步识别、点击和留证都会记入这里。</p>`;
+}
+
+function renderFriendLike() {
+  if (!overview || !friendLikeDom.view) return;
+  const info = overview.friend_like || {};
+  const active = overview.active_task || null;
+  const running = !!active && active.feature === "friend_like";
+  const busy = !!active;
+  const latest = info.latest_run || null;
+  const today = info.today || "";
+  friendLikeDom.seal.textContent = today ? today.slice(5).replace("-", "/") : "今日";
+  let title = "今日好友点赞尚未执行";
+  let hint = "点击执行后：确认稳定主页 → 打开日常 → 点好友 → 识别一键点赞按钮。可点时只点一次；已经变灰则不重复点，最后关闭好友面板并确认回到主界面。";
+  let state = "待执行", cls = "is-idle", failedToday = false;
+  if (running) {
+    title = "正在执行好友点赞…";
+    hint = "实时模板定位日常/好友入口；读取一键点赞按钮的金色像素，点击后等待按钮变灰作为成功证据，再关闭面板并连续确认稳定主页。详细进度见右侧实况/执行流水。";
+    state = active.status === "cancel_requested" ? "等待安全收尾" : "执行中"; cls = "is-run";
+  } else if (info.today_done) {
+    const todayRun = (info.history || []).find((r) => r.local_date === today && ["verified_liked", "already_liked", "uncertain"].includes(r.status));
+    if (todayRun && todayRun.status === "uncertain") {
+      title = "今日已发出一键点赞点击，结果待人工确认";
+      hint = `已发出点击但未能确认按钮变灰：${todayRun.error || "画面证据不足"}。已尝试安全收尾；为防重复，今天不再自动重点。请查看游戏好友爱心是否变灰及点赞记录。`;
+      state = "待确认"; cls = "is-warn";
+    } else if (todayRun && todayRun.status === "already_liked") {
+      title = "今日此前已点赞，未重复点击";
+      hint = "打开好友面板时【一键点赞】已为灰色（金色像素低于阈值），说明今天已经点过或当前不可再点；本次没有点该按钮。";
+      state = "已处理"; cls = "is-done";
+    } else if (todayRun && todayRun.status === "verified_liked") {
+      const checkedHome = todayRun.data && todayRun.data.home_verified;
+      const v = todayRun.data && todayRun.data.verification_data || {};
+      title = checkedHome === false ? "今日点赞已生效，但未确认回到主页" : "今日好友点赞已完成";
+      hint = checkedHome === false ? "按钮变灰已确认点赞生效，但收尾未确认稳定主页；已保留截图，请查看最后画面，不会盲按返回键。" :
+        `按钮由金色变灰已确认点赞生效${v.gold_before != null ? `（金色像素 ${v.gold_before} → ${v.gold_after}）` : ""}；已关闭好友面板并确认回到稳定主页。同日不会重复点击。`;
+      state = checkedHome === false ? "已点赞 · 收尾待确认" : "已完成"; cls = checkedHome === false ? "is-warn" : "is-done";
+    } else {
+      title = "今日好友点赞已处理"; hint = "同日幂等保护生效，不会重复点击。"; state = "已完成"; cls = "is-done";
+    }
+  } else {
+    failedToday = !!(latest && latest.local_date === today && latest.status === "failed");
+    if (failedToday) {
+      title = "上次尝试未完成，今日点赞机会仍保留";
+      hint = `上次未确认成功：${latest.error || latest.verification || "画面不满足安全条件"}。未发出点赞点击时可以重试；若实际已点，重试时会识别到灰色按钮并跳过。`;
+      state = "上次失败 · 可重试"; cls = "is-warn";
+    }
+  }
+  if (busy && !running) { state = "设备任务占用中"; cls = "is-idle"; }
+  friendLikeDom.title.textContent = title;
+  friendLikeDom.hint.textContent = hint;
+  friendLikeDom.state.textContent = state;
+  friendLikeDom.state.className = `signin-state ${cls}`;
+  friendLikeDom.button.disabled = busy || !!info.today_done;
+  friendLikeDom.buttonText.textContent = running ? "好友点赞执行中…" : info.today_done ? "今日已处理 · 不重复点" : busy ? "设备任务占用中…" : failedToday ? "重试好友点赞" : "执行好友点赞";
+  const records = info.history || [];
+  const labels = { running: "执行中", verified_liked: "已确认点赞", already_liked: "此前已点赞", uncertain: "点击已发 · 待确认", failed: "失败 · 未确认点赞" };
+  friendLikeDom.history.innerHTML = records.length ? records.map((r) => {
+    const result = r.status === "verified_liked" ? "本次实际点赞" : r.status === "already_liked" ? "按钮已灰 · 未重复点" : r.status === "uncertain" ? "已发点击 · 待确认" : "未记为完成";
+    const ev = r.data && r.data.evidence ? r.data.evidence.length : 0;
+    const home = r.data && r.data.home_verified ? " · 已确认回主页" : (["verified_liked", "already_liked"].includes(r.status) ? " · 回主页未确认" : "");
+    return `<div class="signin-run"><div class="signin-run-top"><b>${esc(r.local_date || "—")} · ${esc(labels[r.status] || r.status)}</b><span>${esc(result)}</span></div><small>#${esc(r.task_id)} · ${esc(formatTime(r.finished_at || r.started_at, true))} · ${esc(r.verification || "pending")}${ev ? ` · 留证 ${ev} 张` : ""}${home}</small></div>`;
+  }).join("") : `<p class="signin-empty">还没有好友点赞运行记录。点击「执行好友点赞」后，入口定位、金色/灰色判别、点击前后截图与回主页结果都会记入这里。</p>`;
 }
 
 function renderCoinfarm() {
@@ -878,6 +945,7 @@ function renderAll() {
   renderClaim();
   renderPlanner();
   renderSignin();
+  renderFriendLike();
 }
 
 async function refreshData(silent = true) {
@@ -1018,6 +1086,12 @@ async function requestSignin() {
   await submitTask("/api/signin/run", {}, "已提交每日签到：只领一次，先定位入口与今日高亮框；未知交互停手留证。");
 }
 
+async function requestFriendLike() {
+  if (!overview || overview.active_task) return;
+  friendLikeDom.button.disabled = true;
+  await submitTask("/api/friend-like/run", {}, "已提交好友点赞：稳定主页 → 日常 → 好友 → 一键点赞；可点才点，已变灰不重复，完成后确认回主界面。");
+}
+
 function resetFilters() {
   currentFilter = "all"; currentWorld = "all"; searchTerm = ""; dom.search.value = "";
   renderAll();
@@ -1079,6 +1153,7 @@ function bindEvents() {
   plannerDom.resumePlan.addEventListener("click", () => plannerAction("resume", "探险计划已恢复，将重新核对状态并继续派发。"));
   plannerDom.cancel.addEventListener("click", () => plannerAction("cancel", "计划已取消；已经出发的探险仍在游戏里，不会撤销。"));
   signinDom.button.addEventListener("click", requestSignin);
+  friendLikeDom.button.addEventListener("click", requestFriendLike);
   cfDom.start.addEventListener("click", requestCoinfarmStart);
   cfDom.stop.addEventListener("click", requestCoinfarmCancel);
   cfDom.cancel.addEventListener("click", requestCoinfarmCancel);
@@ -1152,8 +1227,8 @@ function bindEvents() {
 async function init() {
   let savedView = null;
   try { savedView = localStorage.getItem("pvz-console-view"); } catch (err) { /* ignore */ }
-  const hashView = ["adventure", "coinfarm", "signin"].includes(location.hash.slice(1)) ? location.hash.slice(1) : null;
-  currentView = hashView || (["adventure", "signin"].includes(savedView) ? savedView : "coinfarm");
+  const hashView = ["adventure", "coinfarm", "signin", "friend_like"].includes(location.hash.slice(1)) ? location.hash.slice(1) : null;
+  currentView = hashView || (["adventure", "signin", "friend_like"].includes(savedView) ? savedView : "coinfarm");
   selectedRounds = 0;
   customRoundsActive = false;
   setView(currentView, false);

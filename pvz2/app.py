@@ -494,10 +494,12 @@ class AppService:
         )
         r.register(
             FeatureSpec(
-                id="friend_like", name="好友点赞", tagline="已预留任务位，下一步接入",
-                description="后续把好友面板识别和一键点赞改成新任务接口，网页只需增加一个可执行动作卡，不必改后端核心。",
-                status="planned", icon="heart", accent="#b9a2ff", order=40,
-            )
+                id="friend_like", name="好友点赞", tagline="日常 → 好友 → 一键点赞 · 复核回主页",
+                description="实时确认稳定主页，按模板打开日常好友面板；按按钮金色/灰色判断可点或已点，点击后复核变灰才记成功；只点验证过的关闭X并确认回到稳定主页。",
+                status="ready", icon="heart", accent="#b9a2ff", order=40,
+                actions=(ActionSpec("run", "执行好友一键点赞", "主页→日常→好友→一键点赞，复核按钮变灰后关闭好友面板并确认稳定主页；已点灰按钮不重复点。"),),
+            ),
+            {"run": self._run_friend_like},
         )
 
     # ------------------------------------------------------------ task API
@@ -651,6 +653,66 @@ class AppService:
                 self.store.update_signin_run(tid, status="failed", finished_at=now_iso(), claimed=0,
                                              verification="error", data={"local_date": local_date}, error=str(exc))
             raise
+
+    def _run_friend_like(self, task: dict, rt: TaskRuntime) -> dict:
+        """好友点赞：同日成功/待确认后不重复点；失败留账本，任务终态如实标记。"""
+        from .friend_like import FriendLikeController, FriendLikeError
+
+        tid = task["id"]
+        local_date = datetime.now().astimezone().date().isoformat()
+        previous = self.store.latest_friend_like_run()
+        if self.store.friend_like_done_today(local_date):
+            rt.log("今日好友点赞已确认完成或已发点击待确认；同日幂等保护生效，本次不打开面板、不点击。",
+                   level="success", data={"local_date": local_date, "previous": previous and previous.get("task_id")})
+            return {"status": "already_verified", "like_clicked": False, "local_date": local_date,
+                    "skipped_reason": "same_day_guard", "previous_verification": previous and previous.get("verification")}
+        self.store.start_friend_like_run(tid, local_date)
+        controller = None
+        recorded = False
+        try:
+            rt.progress(5, "连接设备并确认当前处于稳定主页")
+            ctx = self._make_ctx(rt)
+            ctx.ensure_device()
+            # 独立按钮自包含：MuMu被关后再点好友点赞，先复用经过实机验证的启动/接管，
+            # 不能停在安卓桌面就报“不是主页”让用户再手动点一次。
+            from .states import classify
+            gray = ctx.frame(force=True)
+            rgb = ctx.rgb()
+            screen_state, screen_score = classify(ctx.matcher, gray, ctx.threshold, rgb=rgb)
+            at_home = screen_state == "home" and screen_score >= ctx.threshold and float(gray.mean()) >= 75.0
+            if not at_home:
+                rt.log(f"当前是{screen_state}而非稳定游戏主页：先自动启动/接管游戏到主界面（复用OpenGame守卫）。")
+                rt.progress(8, "启动/接管游戏到稳定主页")
+                from .modules.open_game import OpenGame
+                if not OpenGame(ctx).run():
+                    raise FriendLikeError("好友点赞前未能启动/接管游戏到稳定主页；未点击日常或点赞相关按钮")
+            controller = FriendLikeController(ctx, log=rt.log, on_progress=lambda p, s: rt.progress(p, s))
+            result = controller.run()
+            result["local_date"] = local_date
+            status = result.get("status")
+            if status not in ("verified_liked", "already_liked"):
+                raise FriendLikeError("好友点赞未得到可确认结果", result=result)
+            if not result.get("home_verified"):
+                rt.log("⚠ 点赞结果已记录，但未确认回到稳定主页；请查看最后留证，不盲按返回键。", level="warning")
+            self.store.update_friend_like_run(
+                tid, status=status, finished_at=now_iso(), liked=int(status == "verified_liked"),
+                verification=result.get("verification", ""), data=result, error="",
+            )
+            recorded = True
+            return result
+        except Exception as exc:
+            data = getattr(exc, "result", None) or (controller.result if controller else {}) or {}
+            data["local_date"] = local_date
+            verification = data.get("verification") or ("click_sent_unconfirmed" if data.get("like_clicked") else "error")
+            status = "uncertain" if data.get("like_clicked") else "failed"
+            if not recorded:
+                self.store.update_friend_like_run(
+                    tid, status=status, finished_at=now_iso(), liked=int(bool(data.get("liked_confirmed")) and status == "verified_liked"),
+                    verification=verification, data=data, error=str(exc),
+                )
+            if isinstance(exc, FriendLikeError):
+                raise
+            raise StepError(f"好友点赞异常：{exc}") from exc
 
     def _run_adventure_explore(self, task: dict, rt: TaskRuntime) -> dict:
         raw_ids = (task.get("payload") or {}).get("item_ids")
@@ -965,6 +1027,12 @@ class AppService:
             "today": today_local,
             "today_done": self.store.signin_done_today(today_local),
         }
+        friend_like_info = {
+            "latest_run": self.store.latest_friend_like_run(),
+            "history": self.store.list_friend_like_runs(limit=8),
+            "today": today_local,
+            "today_done": self.store.friend_like_done_today(today_local),
+        }
         return {
             "ok": True,
             "generated_at": now_iso(),
@@ -984,6 +1052,7 @@ class AppService:
             "active_task": active,
             "tasks": self.store.list_tasks(limit=15),
             "signin": signin_info,
+            "friend_like": friend_like_info,
             "log_retention": self.log_retention_state,
             "adventure_planning": self.adventure_plan_payload(),
             "coinfarm": {

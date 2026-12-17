@@ -70,6 +70,10 @@ class HttpApiTest(unittest.TestCase):
         self.assertFalse(ov["signin"]["today_done"])
         signin = next(f for f in ov["features"] if f["id"] == "signin")
         self.assertEqual((signin["status"], [a["id"] for a in signin["actions"]]), ("ready", ["run"]))
+        friend = next(f for f in ov["features"] if f["id"] == "friend_like")
+        self.assertEqual((friend["status"], [a["id"] for a in friend["actions"]]), ("ready", ["run"]))
+        self.assertIsNone(ov["friend_like"]["latest_run"])
+        self.assertFalse(ov["friend_like"]["today_done"])
         # 新版轮数档位：10 / 20 / 50 / 自定义1–500 / 连续刷。
         html = self.request("/")[2].decode("utf-8")
         for token in ('data-rounds="10"', 'data-rounds="20"', 'data-rounds="50"', 'id="cfCustomRounds"',
@@ -81,6 +85,8 @@ class HttpApiTest(unittest.TestCase):
             self.assertIn(token, html)
         for token in ('id="signinView"', 'id="btnSignin"', 'data-view="signin"'):
             self.assertIn(token, html)
+        for token in ('id="friendLikeView"', 'id="btnFriendLike"', 'data-view="friend_like"', "金色像素", "确认已经回到主界面"):
+            self.assertIn(token, html)
         # 2026-12-17 简洁版金币页：旧资料移除、顶部数据纠正、历史新增真实总用时列。
         for token in ("×15", "三列同步变身株", "+4,500–5,000", "实测单轮金币 · 5,000封顶", "<th>总用时</th>"):
             self.assertIn(token, html)
@@ -91,6 +97,8 @@ class HttpApiTest(unittest.TestCase):
         self.assertIn("function formatElapsed", app_js)
         self.assertIn('class="cf-duration"', app_js)
         self.assertNotIn("cfSteps", app_js)
+        for token in ("renderFriendLike", "requestFriendLike", "/api/friend-like/run", "按钮由金色变灰", "好友一键点赞并回主页"):
+            self.assertIn(token, app_js)
         # 启动/接管游戏必须有持续可见的界面反馈，不能只靠瞬时toast且被旧金币任务视图遮住。
         for token in ("renderOpenGameTask", "实况 · 启动接管", "接管中…", "接管完成",
                       "btnOpenGame.classList.toggle(\"is-busy\"", "可以开始后续任务"):
@@ -181,6 +189,15 @@ class HttpApiTest(unittest.TestCase):
         st, _, raw = self.request("/api/adventure-plans/cancel", "POST", {"plan_id": plan["id"]})
         self.assertEqual(json.loads(raw)["plan"]["status"], "cancelled")
         self.assertTrue(all(x["state"] == "cancelled" for x in json.loads(raw)["plan"]["steps"]))
+
+    def test_friend_like_run_enqueues_one_task_only(self):
+        st, _, raw = self.request("/api/friend-like/run", "POST", {})
+        self.assertEqual(st, 202, raw)
+        task = json.loads(raw)["task"]
+        self.assertEqual((task["feature"], task["action"], task["status"]), ("friend_like", "run", "queued"))
+        ov = json.loads(self.request("/api/overview")[2])
+        self.assertEqual(ov["active_task"]["id"], task["id"])
+        self.assertEqual(ov["friend_like"]["latest_run"], None)
 
     def test_coinfarm_validation_and_queue(self):
         for bad in (-1, 501, 1.5, "2", True):

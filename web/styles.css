@@ -875,4 +875,18 @@ button.nav-item { font: inherit; }
 .cf-run-tag.is-paused { color:#ffd286; border-color:rgba(255,204,109,.24); background:rgba(255,190,70,.08); }
 .planner-run-chip.is-claimed { color:#76dab0; }
 .planner-run-chip.is-failed { color:#ff9f96; }
+
+/* 好友点赞：复用签到卡片的响应式布局，换成暖玫红/紫 accents。 */
+.friend-view .friend-hero { background:radial-gradient(ellipse at 85% 0%,rgba(185,116,214,.17),transparent 55%),linear-gradient(135deg,rgba(35,29,45,.9),rgba(22,25,36,.92)); border-color:rgba(217,157,236,.16); }
+.friend-view .friend-hero h1 .cf-title-mark { color:#f8a9c8; }
+.friend-view .friend-seal { color:#4a2037; background:linear-gradient(145deg,#ffd1df,#e88db6); box-shadow:0 12px 30px rgba(178,79,124,.19); }
+.friend-view .signin-mark { color:#54213c; background:linear-gradient(145deg,#ffd2e2,#ed91b7); box-shadow:0 10px 24px rgba(181,78,125,.18); }
+.friend-view .signin-btn { color:#3e1e30; border-color:rgba(255,210,230,.56); background:linear-gradient(135deg,#ffd4e1,#ef9fc0); box-shadow:0 8px 21px rgba(186,81,129,.18); }
+.friend-view .signin-state { color:#e7b7dc; border-color:rgba(222,155,230,.2); background:rgba(181,109,211,.09); }
+.friend-view .signin-state.is-done { color:#82e6bd; border-color:rgba(104,224,179,.22); background:rgba(87,218,168,.09); }
+.friend-view .signin-state.is-run { color:#ffdb8d; border-color:rgba(255,204,109,.22); background:rgba(255,190,70,.09); }
+.friend-view .signin-state.is-warn { color:#ffb68a; border-color:rgba(255,154,110,.22); background:rgba(255,120,90,.08); }
+.friend-view .signin-guards>div { border-color:rgba(224,181,229,.085); }
+.friend-view .signin-card,.friend-view .signin-history { border-color:rgba(215,166,221,.12); }
+@media(max-width:960px){ .friend-view .signin-main-row{flex-wrap:wrap} .friend-view .signin-btn{width:100%;justify-content:center} }
 @media(max-width:720px){ .planner-options .planner-power{margin-left:0;width:100%} .planner-step{grid-template-columns:22px minmax(0,1fr) auto} .planner-step-prio,.planner-step-state{display:none} }

@@ -65,10 +65,10 @@
           <span class="nav-icon"><svg class="icon"><use href="#i-calendar"/></svg></span>
           <span class="nav-copy"><strong>每日签到</strong><small>自适应月历 · 只领一次</small></span>
         </button>
-        <button class="nav-item is-planned" type="button" data-soon="好友点赞功能位已预留，核心任务/monitor/日志可直接复用。" title="下一阶段接入">
+        <button class="nav-item" type="button" data-view="friend_like" id="navFriendLike">
           <span class="nav-icon"><svg class="icon"><use href="#i-heart"/></svg></span>
           <span class="nav-copy"><strong>好友点赞</strong><small>日常 · 一键点赞</small></span>
-          <span class="planned-tag">规划中</span>
+          <span class="nav-pip"></span>
         </button>
         <a class="nav-item" href="#activity" data-view-link="adventure">
           <span class="nav-icon"><svg class="icon"><use href="#i-list"/></svg></span>
@@ -415,6 +415,43 @@
           <section class="signin-history glass" aria-labelledby="signinHistoryTitle">
             <div class="signin-card-head"><div class="panel-kicker"><span>CHECK-IN LEDGER</span></div><h2 id="signinHistoryTitle">签到账本</h2></div>
             <div id="signinHistoryList" class="signin-history-list"><p class="signin-empty">还没有签到运行记录。实机领取验证暂定明天，今天保留机会。</p></div>
+          </section>
+        </div>
+      </section>
+
+      <section class="signin-view friend-view" id="friendLikeView" hidden aria-label="好友点赞">
+        <div class="signin-hero friend-hero glass">
+          <div>
+            <div class="cf-eyebrow"><span>FEATURE 03</span><i></i> DAILY FRIEND LIKE · ONE CAREFUL TAP</div>
+            <h1>好友点赞<span class="cf-title-mark">.</span></h1>
+            <p class="cf-lede">从稳定主页进入<strong>日常 → 好友</strong>，先读【一键点赞】按钮的金色底色：金色表示今天还可点，灰色表示已点过。只有模板实时命中才点击；按钮变灰才确认生效，随后关闭面板并用连续稳定画面确认已经回到主界面。</p>
+          </div>
+          <div class="signin-seal friend-seal"><svg class="icon"><use href="#i-heart"/></svg><span id="friendLikeSeal">今日</span></div>
+        </div>
+        <div class="signin-layout">
+          <section class="signin-card glass friend-card" aria-labelledby="friendLikeTitle">
+            <div class="signin-card-head">
+              <div class="panel-kicker"><span>ONE TAP · COLOR VERIFIED</span></div>
+              <span class="signin-state" id="friendLikeState">读取状态中…</span>
+            </div>
+            <div class="signin-main-row">
+              <div class="signin-mark"><svg class="icon"><use href="#i-heart"/></svg></div>
+              <div class="signin-copy">
+                <h2 id="friendLikeTitle">今日好友点赞尚未执行</h2>
+                <p id="friendLikeHint">准备就绪后点击执行：自动打开日常、进入好友，可点时只点一次一键点赞；已变灰则不重复点击，并返回稳定主页。</p>
+              </div>
+              <button class="signin-btn" id="btnFriendLike" type="button"><svg class="icon"><use href="#i-heart"/></svg><span id="btnFriendLikeText">执行好友点赞</span></button>
+            </div>
+            <div class="signin-guards">
+              <div><b>入口实时定位</b><span>稳定主页→日常→好友，每一步用模板确认面板/入口再点击。</span></div>
+              <div><b>颜色识别已点</b><span>按钮形状不变，比较金色像素：可点约8千，已点约0；灰按钮不重点。</span></div>
+              <div><b>结果可复核</b><span>点击后等待按钮由金变灰并保留前后截图，未确认不重复点。</span></div>
+              <div><b>操作完回主页</b><span>只点验证过的好友关闭X，连续确认稳定home后才记为收尾完成。</span></div>
+            </div>
+          </section>
+          <section class="signin-history glass friend-history" aria-labelledby="friendLikeHistoryTitle">
+            <div class="signin-card-head"><div class="panel-kicker"><span>FRIEND LIKE LEDGER</span></div><h2 id="friendLikeHistoryTitle">点赞账本</h2></div>
+            <div id="friendLikeHistoryList" class="signin-history-list"><p class="signin-empty">还没有好友点赞运行记录。执行后会在这里显示当天是否已点赞、留证数量和是否确认回主页。</p></div>
           </section>
         </div>
       </section>
