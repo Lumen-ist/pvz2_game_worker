@@ -26,6 +26,14 @@
     "boot_timeout": 180,
     "action_wait": 2.0
   },
+  "log_retention": {
+    "enabled": true,
+    "keep_days": 7,
+    "max_total_mb": 512,
+    "protect_minutes": 15,
+    "interval_minutes": 360,
+    "initial_delay_seconds": 3
+  },
   "popup_guard": {
     "max_dismissals": 20,
     "max_same_attempts": 2,

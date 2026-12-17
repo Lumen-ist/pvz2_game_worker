@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import threading
 import time
 from collections import Counter
 from datetime import datetime
@@ -16,6 +17,7 @@ from .errors import StepError
 from .framework.registry import ActionSpec, FeatureRegistry, FeatureSpec
 from .framework.runtime import TaskCancelled, TaskRuntime, TaskWorker
 from .framework.store import Store, now_iso
+from .log_retention import clean_logs, normalized_policy, report_summary
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -29,11 +31,59 @@ class AppService:
         self.registry = FeatureRegistry()
         self._register_features()
         self.worker = TaskWorker(self.store, self._dispatch, logger=logger)
+        self.logs_dir = os.path.join(ROOT, "logs")
+        self._maintenance_stop = threading.Event()
+        self._maintenance_thread = None
+        self.log_retention_state = {
+            "policy": normalized_policy(self.config), "last_report": None,
+            "last_error": None, "runs": 0,
+        }
         if start_worker:
             self.worker.start()
+            self._start_log_maintenance()
 
     def close(self):
+        self._maintenance_stop.set()
+        if self._maintenance_thread is not None:
+            self._maintenance_thread.join(timeout=2.0)
         self.worker.stop()
+
+    # ------------------------------------------------------------ housekeeping
+
+    def _start_log_maintenance(self):
+        """随生产服务定期清理日志证据；测试/只读服务(start_worker=False)不启线程、不动日志。"""
+        policy = self.log_retention_state["policy"]
+        if not policy["enabled"]:
+            return
+        initial = float(policy["initial_delay_seconds"])
+        interval = float(policy["interval_minutes"]) * 60.0
+
+        def loop():
+            if self._maintenance_stop.wait(initial):
+                return
+            while not self._maintenance_stop.is_set():
+                try:
+                    # 自动化任务进行中不做批量删除，避免与截图/日志写入争用；下次周期再试。
+                    if self.store.active_task() is None:
+                        report = clean_logs(self.logs_dir, policy)
+                        self.log_retention_state["runs"] += 1
+                        self.log_retention_state["last_report"] = report_summary(report)
+                        self.log_retention_state["last_error"] = None
+                        if report["deleted_count"] or report["errors"]:
+                            self.logger(
+                                f"🧹 日志自动清理：删除 {report['deleted_count']} 个文件，"
+                                f"释放 {report['freed_bytes'] / 1048576:.1f}MB；"
+                                f"保留 {report['after']['files']} 个 / {report['after']['bytes'] / 1048576:.1f}MB "
+                                f"（上限 {policy['max_total_mb']:g}MB，保留 {policy['keep_days']:g} 天）。"
+                            )
+                except Exception as exc:
+                    self.log_retention_state["last_error"] = str(exc)
+                    self.logger(f"日志自动清理失败（不影响任务）：{exc}")
+                if self._maintenance_stop.wait(interval):
+                    break
+
+        self._maintenance_thread = threading.Thread(target=loop, name="pvz-log-retention", daemon=True)
+        self._maintenance_thread.start()
 
     # ------------------------------------------------------------ registration
 
@@ -564,6 +614,7 @@ class AppService:
             "active_task": active,
             "tasks": self.store.list_tasks(limit=15),
             "signin": signin_info,
+            "log_retention": self.log_retention_state,
             "coinfarm": {
                 "latest_run": coinfarm_latest,
                 "history": self.store.list_coinfarm_runs(limit=6),
