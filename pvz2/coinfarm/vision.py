@@ -195,13 +195,26 @@ class CoinfarmVision:
         return float(mx), (left + w // 2, top + h // 2), {"left": left, "top": top, "width": w, "height": h}
 
     def deck_filled_count(self, rgb: np.ndarray) -> int:
-        """左侧8槽灰度标准差：空槽纹理平缓(<45)，已选卡槽艺术图明显更丰富(>=60)。"""
+        """左侧8槽占用数：亮度有变化且内部有足够密度的真实卡面边缘。
+
+        旧版只看灰度标准差≥50。2026-12-17实机清空后所有槽为空，但第4个透明
+        空槽透出的背景花纹std=53.24，被误计为还残留1张，导致100轮无法开始。
+        空槽是平滑明暗/背景轮廓，真实卡牌有密集插画边缘：
+          空槽(本次) std53.24，Sobel幅值>80的占比0.088；最花的空槽占比0.281。
+          低对比真实卡牌std36.25仍可达0.453；已知真实卡牌最低边缘占比0.308。
+        因此用std>=30且高梯度占比>=0.295联合判定，既排除背景透色，也不漏暗色卡。
+        """
         gray = self.gray(rgb)
         count = 0
         for i in range(8):
             y0 = 123 + i * 112
             roi = gray[y0:y0 + 94, 25:170]
-            if roi.size and float(roi.std()) >= 50.0:
+            if not roi.size or float(roi.std()) < 30.0:
+                continue
+            gx = cv2.Sobel(roi, cv2.CV_32F, 1, 0, ksize=3)
+            gy = cv2.Sobel(roi, cv2.CV_32F, 0, 1, ksize=3)
+            edge_fraction = float(np.mean(np.sqrt(gx * gx + gy * gy) > 80.0))
+            if edge_fraction >= 0.295:
                 count += 1
         return count
 

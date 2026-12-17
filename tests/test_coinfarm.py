@@ -105,6 +105,15 @@ class CoinfarmVisionTest(unittest.TestCase):
         self.assertTrue(all(x >= 0.99 for x in scores.values()), scores)
         self.assertEqual(set(scores), {"original_sunflower", "imitater_sunflower", "white_radish"})
 
+    def test_20261217_radish_already_selected_stable_scores_high(self):
+        """实机误报现场：任务日志曾读到-0.009，但正确选中后的稳定截图白萝卜=0.960。"""
+        rgb = ref("20261217_radish_selected_stable.png")
+        scores = self.v.deck_scores(rgb)
+        self.assertEqual(self.v.deck_filled_count(rgb), 3)
+        self.assertGreater(scores["original_sunflower"], 0.99)
+        self.assertGreater(scores["imitater_sunflower"], 0.86)
+        self.assertGreaterEqual(scores["white_radish"], 0.95)
+
     def test_map_node18_and_kungfu_galaxy_anchor(self):
         score, center = self.v.map_node18(ref("31_map_current.png"))
         self.assertGreater(score, 0.99)
@@ -163,6 +172,8 @@ class CoinfarmVisionTest(unittest.TestCase):
 
     def test_deck_slots_reject_grid_lookalikes_and_count_occupancy(self):
         self.assertEqual(self.v.deck_filled_count(ref("43_cleared_stable.png")), 0)
+        # 2026-12-17：新主题下透明空槽透出背景花纹，旧std-only误计第4槽为1张。
+        self.assertEqual(self.v.deck_filled_count(ref("20261217_cleared_background_texture.png")), 0)
         expected = {
             "64_after_select_orig.png": 1, "69_imitater_copied_stable.png": 2,
             "71_after_select_radish.png": 3, "72_fill_first_test.png": 4,
@@ -170,6 +181,8 @@ class CoinfarmVisionTest(unittest.TestCase):
         }
         for name, want in expected.items():
             self.assertEqual(self.v.deck_filled_count(ref(name)), want, name)
+        # 低对比度真实卡牌（旧std-only下槽6/7漏计）也必须按边缘密度正确算作已填。
+        self.assertEqual(self.v.deck_filled_count(ref("p2_ready.png")), 8)
         empty = self.v.deck_scores(ref("43_cleared_stable.png"))
         self.assertTrue(all(score < 0.2 for score in empty.values()), empty)
         fresh = self.v.deck_scores(ref("76_deck_filled_new.png"))
@@ -500,6 +513,61 @@ class CoinfarmControllerLogicTest(unittest.TestCase):
         self.assertIs(got, rgb)
         self.assertFalse(info["prepared"])
         self.assertTrue(info["reused_saved"])
+
+    def test_radish_wait_ignores_transient_animation_frame_until_two_stable_matches(self):
+        c = self.controller()
+        taps, saved, logs = [], [], []
+        c._tap = lambda x, y, why="": taps.append((x, y, why))
+        c._save = lambda tag: saved.append(tag) or tag
+        c.log = lambda message, level="info", data=None: logs.append(message)
+        readings = [
+            ({"original_sunflower": 1.0, "imitater_sunflower": 0.871, "white_radish": -0.009}, 3),
+            ({"original_sunflower": 1.0, "imitater_sunflower": 0.871, "white_radish": 0.959}, 3),
+            ({"original_sunflower": 1.0, "imitater_sunflower": 0.871, "white_radish": 0.960}, 3),
+        ]
+        # frame()只返回画面；数量与分数读取同一帧的对应读数。
+        state = {"next": 0, "cur": 0}
+        def frame():
+            state["cur"] = state["next"]
+            state["next"] += 1
+            return state["cur"]
+        def count(_):
+            return readings[state["cur"]][1]
+        def scores(_):
+            return readings[state["cur"]][0]
+        def advance(_):
+            pass
+        c.frame = frame
+        c.vision = types.SimpleNamespace(deck_filled_count=count, deck_scores=scores)
+        # 前两次读取成功后停止；第三次不会到达。
+        with mock.patch("pvz2.coinfarm.controller.time.sleep", side_effect=advance):
+            rgb = c._click_seed_and_confirm("radish", object(), (292, 819), 0.947, 1, 3)
+        self.assertEqual(rgb, 2, "返回的是连续两次目标槽均达标的稳定帧")
+        self.assertEqual(state["next"], 3)
+        self.assertEqual(len(taps), 1)
+        self.assertEqual(saved, [], "不得再把已正确选中、只是动画中的卡误报为失败")
+        self.assertTrue(any("radish=0.960" in line and "稳定采样=2/2" in line for line in logs), logs)
+
+    def test_radish_wrong_card_still_rejected_after_timeout(self):
+        c = self.controller()
+        clock = {"t": 0.0}
+        saved = []
+        c._tap = lambda *a, **k: None
+        c.frame = lambda: object()
+        c._save = lambda tag: saved.append(tag) or (tag + ".png")
+        c.log = lambda *a, **k: None
+        c.vision = types.SimpleNamespace(
+            deck_filled_count=lambda rgb: 3,
+            deck_scores=lambda rgb: {"original_sunflower": 1.0, "imitater_sunflower": 0.871, "white_radish": 0.12},
+        )
+        def sleep_tick(seconds):
+            clock["t"] += seconds
+        with mock.patch("pvz2.coinfarm.controller.time.monotonic", side_effect=lambda: clock["t"]), \
+                mock.patch("pvz2.coinfarm.controller.time.sleep", side_effect=sleep_tick):
+            with self.assertRaisesRegex(Exception, "不是白萝卜"):
+                c._click_seed_and_confirm("radish", object(), (292, 819), 0.947, 1, 3)
+        self.assertIn("coinfarm_seed_radish_mismatch", saved)
+        self.assertGreaterEqual(clock["t"], 3.0, "真错卡要等满确认窗口后仍不达标才拒绝")
 
 
 if __name__ == "__main__":

@@ -354,17 +354,30 @@ class CoinfarmController:
         self._tap(center[0], center[1], why=f"自动选择{label}")
         deadline = time.monotonic() + 3.0
         last_count = 0
+        scores = {}
+        # 2026-12-17实机：白萝卜已正确选中、最终稳定截图匹配0.960，但卡槽数先变成3，
+        # 卡面尚在入场动画时同一次读取的新槽模板出现瞬时负分，旧逻辑立即误报并终止。
+        # 必须同时满足“数量够 + 目标槽模板达标”并连续稳定采样，不能用过渡帧判错。
+        target_key = {"original": "original_sunflower", "imitater": "imitater_sunflower",
+                      "radish": "white_radish"}[name]
+        min_score = {"original": 0.90, "imitater": 0.82, "radish": 0.88}[name]
+        stable_samples = 0
         while time.monotonic() < deadline:
             time.sleep(0.25)
             rgb = self.frame()
             last_count = self.vision.deck_filled_count(rgb)
-            if last_count >= expected_count:
+            scores = self.vision.deck_scores(rgb)
+            if last_count >= expected_count and scores[target_key] >= min_score:
+                stable_samples += 1
+            else:
+                stable_samples = 0
+            if stable_samples >= 2:
                 break
-        scores = self.vision.deck_scores(rgb)
         self.log(
             f"  ➕ 点击{label}后：左槽已填{last_count}/8，"
             f"复核分 original={scores['original_sunflower']:.3f}, "
             f"imitater={scores['imitater_sunflower']:.3f}, radish={scores['white_radish']:.3f}"
+            f"，目标槽稳定采样={stable_samples}/2"
         )
         if last_count < expected_count:
             shot = self._save(f"coinfarm_seed_{name}_click_failed")
@@ -379,6 +392,9 @@ class CoinfarmController:
         if name == "radish" and scores["white_radish"] < 0.88:
             shot = self._save("coinfarm_seed_radish_mismatch")
             raise CoinfarmError(f"点击后第3槽不是白萝卜（分{scores['white_radish']:.3f}）；现场：{shot}")
+        if stable_samples < 2:
+            shot = self._save(f"coinfarm_seed_{name}_not_stable")
+            raise CoinfarmError(f"点击{label}后目标卡面未连续稳定达标（{stable_samples}/2）；现场：{shot}")
         self.log(f"  ✅ 已自动选中：{label}（列表滚动态第{step}格）", level="success")
         return rgb
 
