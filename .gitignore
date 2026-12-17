@@ -1,0 +1,58 @@
+# ── 本机运行状态与私人数据：不提交 ─────────────────────────────
+data/*
+!data/adventure_catalog.json
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+*.pid
+*.log
+
+# 运行日志、逐轮截图、下载/缓存与测试临时数据库
+logs/
+tests/.tmp/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.coverage
+htmlcov/
+
+# 虚拟环境、编辑器、系统文件
+.venv/
+venv/
+env/
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# 本机快捷方式/个人路径脚本与实验过程文件
+*.lnk
+*.bak
+*.tmp
+*.swp
+*.swo
+.env
+.env.*
+secrets.*
+*.pem
+*.key
+credentials*.json
+
+# 原始录屏/研究截图：仓库只保留 docs 中展示用图和 refs 里测试明确需要的夹具。
+# 未跟踪文件仍保留在你的本机，不会删除；发布时只 git add -f 白名单夹具。
+/refs/
+/r[0-9]*.png
+/shot_*.png
+/verify_after_flow.png
+tools/_*.png
+
+# 运行产物/本地安装包
+dist/
+build/
+*.exe
+*.zip
+*.7z
+*.msi

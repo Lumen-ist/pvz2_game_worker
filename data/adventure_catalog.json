@@ -1,0 +1,1139 @@
+{
+  "schema_version": 3,
+  "captured_at": "2026-12-16T19:56:00+08:00",
+  "name_policy": "植物实名由用户在 2026-12-17 确认；40项均已解锁并实机盘点。initial保留2026-12-16历史基线，current_observation为最新观测。",
+  "tabs": [
+    {
+      "index": 1,
+      "label": "海盗/埃及"
+    },
+    {
+      "index": 2,
+      "label": "西部/功夫"
+    },
+    {
+      "index": 3,
+      "label": "未来/黑暗"
+    },
+    {
+      "index": 4,
+      "label": "海滩/冰河"
+    },
+    {
+      "index": 5,
+      "label": "天空/失落"
+    },
+    {
+      "index": 6,
+      "label": "摇滚/恐龙"
+    },
+    {
+      "index": 7,
+      "label": "摩登/蒸汽"
+    },
+    {
+      "index": 8,
+      "label": "平安/复兴"
+    },
+    {
+      "index": 9,
+      "label": "海底/月球"
+    }
+  ],
+  "worlds": [
+    {
+      "id": "egypt",
+      "order": 1,
+      "tab": 1,
+      "name": "神秘埃及",
+      "theme": "sand"
+    },
+    {
+      "id": "pirate",
+      "order": 2,
+      "tab": 1,
+      "name": "海盗港湾",
+      "theme": "sea"
+    },
+    {
+      "id": "wild_west",
+      "order": 3,
+      "tab": 2,
+      "name": "狂野西部",
+      "theme": "desert"
+    },
+    {
+      "id": "kungfu",
+      "order": 4,
+      "tab": 2,
+      "name": "功夫世界",
+      "theme": "jade"
+    },
+    {
+      "id": "future",
+      "order": 5,
+      "tab": 3,
+      "name": "未来世界",
+      "theme": "tech"
+    },
+    {
+      "id": "dark_age",
+      "order": 6,
+      "tab": 3,
+      "name": "黑暗时代",
+      "theme": "violet"
+    },
+    {
+      "id": "beach",
+      "order": 7,
+      "tab": 4,
+      "name": "巨浪沙滩",
+      "theme": "ocean"
+    },
+    {
+      "id": "ice_age",
+      "order": 8,
+      "tab": 4,
+      "name": "冰河世界",
+      "theme": "ice"
+    },
+    {
+      "id": "sky_city",
+      "order": 9,
+      "tab": 5,
+      "name": "天空之城",
+      "theme": "sky"
+    },
+    {
+      "id": "lost_city",
+      "order": 10,
+      "tab": 5,
+      "name": "失落之城",
+      "theme": "jungle"
+    },
+    {
+      "id": "rock_age",
+      "order": 11,
+      "tab": 6,
+      "name": "摇滚年代",
+      "theme": "neon"
+    },
+    {
+      "id": "dino",
+      "order": 12,
+      "tab": 6,
+      "name": "恐龙危机",
+      "theme": "lava"
+    },
+    {
+      "id": "modern",
+      "order": 13,
+      "tab": 7,
+      "name": "摩登世界",
+      "theme": "lime"
+    },
+    {
+      "id": "steam",
+      "order": 14,
+      "tab": 7,
+      "name": "蒸汽时代",
+      "theme": "brass"
+    },
+    {
+      "id": "renaissance",
+      "order": 15,
+      "tab": 8,
+      "name": "复兴时代",
+      "theme": "terracotta"
+    },
+    {
+      "id": "peaceful",
+      "order": 16,
+      "tab": 8,
+      "name": "平安时代",
+      "theme": "sage"
+    },
+    {
+      "id": "undersea",
+      "order": 17,
+      "tab": 9,
+      "name": "海底世界",
+      "theme": "abyss"
+    },
+    {
+      "id": "moon",
+      "order": 18,
+      "tab": 9,
+      "name": "月球基地",
+      "theme": "lunar"
+    }
+  ],
+  "items": [
+    {
+      "id": "adv-001",
+      "ordinal": 1,
+      "world_id": "egypt",
+      "tab": 1,
+      "world_slot": 1,
+      "stage": "第5天",
+      "title": "神秘埃及-第5天",
+      "duration": "02:00:00",
+      "duration_seconds": 7200,
+      "initial": {
+        "status": "available",
+        "attempts": 5
+      },
+      "icon": "assets/plants/adv-001.png",
+      "name": "豌豆射手",
+      "name_source": "用户确认 2026-12-17",
+      "name_confirmed_at": "2026-12-17",
+      "current_observation": {
+        "at": "2026-12-17T11:48:23+08:00",
+        "status": "available",
+        "remaining_attempts": 5
+      }
+    },
+    {
+      "id": "adv-002",
+      "ordinal": 2,
+      "world_id": "egypt",
+      "tab": 1,
+      "world_slot": 2,
+      "stage": "第9天",
+      "title": "神秘埃及-第9天",
+      "duration": "02:00:00",
+      "duration_seconds": 7200,
+      "initial": {
+        "status": "available",
+        "attempts": 3
+      },
+      "icon": "assets/plants/adv-002.png",
+      "name": "卷心菜投手",
+      "name_source": "用户确认 2026-12-17",
+      "name_confirmed_at": "2026-12-17",
+      "current_observation": {
+        "at": "2026-12-17T11:48:23+08:00",
+        "status": "available",
+        "remaining_attempts": 2
+      }
+    },
+    {
+      "id": "adv-003",
+      "ordinal": 3,
+      "world_id": "egypt",
+      "tab": 1,
+      "world_slot": 3,
+      "stage": "第14天",
+      "title": "神秘埃及-第14天",
+      "duration": "02:00:00",
+      "duration_seconds": 7200,
+      "initial": {
+        "status": "available",
+        "attempts": 5
+      },
+      "icon": "assets/plants/adv-003.png",
+      "name": "向日葵",
+      "name_source": "用户确认 2026-12-17",
+      "name_confirmed_at": "2026-12-17",
+      "current_observation": {
+        "at": "2026-12-17T11:48:23+08:00",
+        "status": "available",
+        "remaining_attempts": 5
+      }
+    },
+    {
+      "id": "adv-004",
+      "ordinal": 4,
+      "world_id": "pirate",
+      "tab": 1,
+      "world_slot": 1,
+      "stage": "第2天",
+      "title": "海盗港湾-第2天",
+      "duration": "04:00:00",
+      "duration_seconds": 14400,
+      "initial": {
+        "status": "available",
+        "attempts": 3
+      },
+      "icon": "assets/plants/adv-004.png",
+      "name": "玉米投手",
+      "name_source": "用户确认 2026-12-17",
+      "name_confirmed_at": "2026-12-17",
+      "current_observation": {
+        "at": "2026-12-17T11:48:23+08:00",
+        "status": "available",
+        "remaining_attempts": 3
+      }
+    },
+    {
+      "id": "adv-005",
+      "ordinal": 5,
+      "world_id": "pirate",
+      "tab": 1,
+      "world_slot": 2,
+      "stage": "第7天",
+      "title": "海盗港湾-第7天",
+      "duration": "02:00:00",
+      "duration_seconds": 7200,
+      "initial": {
+        "status": "available",
+        "attempts": 5
+      },
+      "icon": "assets/plants/adv-005.png",
+      "name": "地刺",
+      "name_source": "用户确认 2026-12-17",
+      "name_confirmed_at": "2026-12-17",
+      "current_observation": {
+        "at": "2026-12-17T11:48:23+08:00",
+        "status": "available",
+        "remaining_attempts": 5
+      }
+    },
+    {
+      "id": "adv-006",
+      "ordinal": 6,
+      "world_id": "pirate",
+      "tab": 1,
+      "world_slot": 3,
+      "stage": "第10天",
+      "title": "海盗港湾-第10天",
+      "duration": "02:00:00",
+      "duration_seconds": 7200,
+      "initial": {
+        "status": "available",
+        "attempts": 3
+      },
+      "icon": "assets/plants/adv-006.png",
+      "name": "弹簧豆",
+      "name_source": "用户确认 2026-12-17",
+      "name_confirmed_at": "2026-12-17",
+      "current_observation": {
+        "at": "2026-12-17T11:48:23+08:00",
+        "status": "available",
+        "remaining_attempts": 2
+      }
+    },
+    {
+      "id": "adv-007",
+      "ordinal": 7,
+      "world_id": "wild_west",
+      "tab": 2,
+      "world_slot": 1,
+      "stage": "第2天",
+      "title": "狂野西部-第2天",
+      "duration": "02:00:00",
+      "duration_seconds": 7200,
+      "initial": {
+        "status": "available",
+        "attempts": 5
+      },
+      "icon": "assets/plants/adv-007.png",
+      "name": "双向豌豆射手",
+      "name_source": "用户确认 2026-12-17",
+      "name_confirmed_at": "2026-12-17",
+      "current_observation": {
+        "at": "2026-12-17T11:48:23+08:00",
+        "status": "available",
+        "remaining_attempts": 5
+      }
+    },
+    {
+      "id": "adv-008",
+      "ordinal": 8,
+      "world_id": "wild_west",
+      "tab": 2,
+      "world_slot": 2,
+      "stage": "第5天",
+      "title": "狂野西部-第5天",
+      "duration": "04:00:00",
+      "duration_seconds": 14400,
+      "initial": {
+        "status": "available",
+        "attempts": 3
+      },
+      "icon": "assets/plants/adv-008.png",
+      "name": "巴豆",
+      "name_source": "用户确认 2026-12-17",
+      "name_confirmed_at": "2026-12-17",
+      "current_observation": {
+        "at": "2026-12-17T11:48:23+08:00",
+        "status": "available",
+        "remaining_attempts": 3
+      }
+    },
+    {
+      "id": "adv-009",
+      "ordinal": 9,
+      "world_id": "wild_west",
+      "tab": 2,
+      "world_slot": 3,
+      "stage": "第10天",
+      "title": "狂野西部-第10天",
+      "duration": "08:00:00",
+      "duration_seconds": 28800,
+      "initial": {
+        "status": "exhausted",
+        "attempts": 0
+      },
+      "icon": "assets/plants/adv-009.png",
+      "name": "闪电芦苇",
+      "name_source": "用户确认 2026-12-17",
+      "name_confirmed_at": "2026-12-17",
+      "unlocked_observed_at": "2026-12-17T11:48:23+08:00",
+      "current_observation": {
+        "at": "2026-12-17T11:48:23+08:00",
+        "status": "available",
+        "remaining_attempts": 2
+      }
+    },
+    {
+      "id": "adv-010",
+      "ordinal": 10,
+      "world_id": "kungfu",
+      "tab": 2,
+      "world_slot": 1,
+      "stage": "第4天",
+      "title": "功夫世界-第4天",
+      "duration": "04:00:00",
+      "duration_seconds": 14400,
+      "initial": {
+        "status": "available",
+        "attempts": 3
+      },
+      "icon": "assets/plants/adv-010.png",
+      "name": "火葫芦",
+      "name_source": "用户确认 2026-12-17",
+      "name_confirmed_at": "2026-12-17",
+      "current_observation": {
+        "at": "2026-12-17T11:48:23+08:00",
+        "status": "available",
+        "remaining_attempts": 2
+      }
+    },
+    {
+      "id": "adv-011",
+      "ordinal": 11,
+      "world_id": "kungfu",
+      "tab": 2,
+      "world_slot": 2,
+      "stage": "第7天",
+      "title": "功夫世界-第7天",
+      "duration": "02:00:00",
+      "duration_seconds": 7200,
+      "initial": {
+        "status": "available",
+        "attempts": 5
+      },
+      "icon": "assets/plants/adv-011.png",
+      "name": "白萝卜",
+      "name_source": "用户确认 2026-12-17",
+      "name_confirmed_at": "2026-12-17",
+      "current_observation": {
+        "at": "2026-12-17T11:48:23+08:00",
+        "status": "available",
+        "remaining_attempts": 5
+      }
+    },
+    {
+      "id": "adv-012",
+      "ordinal": 12,
+      "world_id": "future",
+      "tab": 3,
+      "world_slot": 1,
+      "stage": "第4天",
+      "title": "未来世界-第4天",
+      "duration": "02:00:00",
+      "duration_seconds": 7200,
+      "initial": {
+        "status": "available",
+        "attempts": 5
+      },
+      "icon": "assets/plants/adv-012.png",
+      "name": "土豆地雷",
+      "name_source": "用户确认 2026-12-17",
+      "name_confirmed_at": "2026-12-17",
+      "current_observation": {
+        "at": "2026-12-17T11:48:23+08:00",
+        "status": "available",
+        "remaining_attempts": 5
+      }
+    },
+    {
+      "id": "adv-013",
+      "ordinal": 13,
+      "world_id": "future",
+      "tab": 3,
+      "world_slot": 2,
+      "stage": "第12天",
+      "title": "未来世界-第12天",
+      "duration": "02:00:00",
+      "duration_seconds": 7200,
+      "initial": {
+        "status": "available",
+        "attempts": 5
+      },
+      "icon": "assets/plants/adv-013.png",
+      "name": "坚果",
+      "name_source": "用户确认 2026-12-17",
+      "name_confirmed_at": "2026-12-17",
+      "current_observation": {
+        "at": "2026-12-17T11:48:23+08:00",
+        "status": "available",
+        "remaining_attempts": 5
+      }
+    },
+    {
+      "id": "adv-014",
+      "ordinal": 14,
+      "world_id": "future",
+      "tab": 3,
+      "world_slot": 3,
+      "stage": "第19天",
+      "title": "未来世界-第19天",
+      "duration": "02:00:00",
+      "duration_seconds": 7200,
+      "initial": {
+        "status": "available",
+        "attempts": 5
+      },
+      "icon": "assets/plants/adv-014.png",
+      "name": "冰冻生菜",
+      "name_source": "用户确认 2026-12-17",
+      "name_confirmed_at": "2026-12-17",
+      "current_observation": {
+        "at": "2026-12-17T11:48:23+08:00",
+        "status": "available",
+        "remaining_attempts": 5
+      }
+    },
+    {
+      "id": "adv-015",
+      "ordinal": 15,
+      "world_id": "dark_age",
+      "tab": 3,
+      "world_slot": 1,
+      "stage": "第5天",
+      "title": "黑暗时代-第5天",
+      "duration": "08:00:00",
+      "duration_seconds": 28800,
+      "initial": {
+        "status": "available",
+        "attempts": 2
+      },
+      "icon": "assets/plants/adv-015.png",
+      "name": "大喷菇",
+      "name_source": "用户确认 2026-12-17",
+      "name_confirmed_at": "2026-12-17",
+      "current_observation": {
+        "at": "2026-12-17T11:48:23+08:00",
+        "status": "available",
+        "remaining_attempts": 2
+      }
+    },
+    {
+      "id": "adv-016",
+      "ordinal": 16,
+      "world_id": "dark_age",
+      "tab": 3,
+      "world_slot": 2,
+      "stage": "第16天",
+      "title": "黑暗时代-第16天",
+      "duration": "04:00:00",
+      "duration_seconds": 14400,
+      "initial": {
+        "status": "available",
+        "attempts": 3
+      },
+      "icon": "assets/plants/adv-016.png",
+      "name": "磁力菇",
+      "name_source": "用户确认 2026-12-17",
+      "name_confirmed_at": "2026-12-17",
+      "current_observation": {
+        "at": "2026-12-17T11:48:23+08:00",
+        "status": "available",
+        "remaining_attempts": 3
+      }
+    },
+    {
+      "id": "adv-017",
+      "ordinal": 17,
+      "world_id": "beach",
+      "tab": 4,
+      "world_slot": 1,
+      "stage": "第5天",
+      "title": "巨浪沙滩-第5天",
+      "duration": "04:00:00",
+      "duration_seconds": 14400,
+      "initial": {
+        "status": "available",
+        "attempts": 3
+      },
+      "icon": "assets/plants/adv-017.png",
+      "name": "缠绕水草",
+      "name_source": "用户确认 2026-12-17",
+      "name_confirmed_at": "2026-12-17",
+      "current_observation": {
+        "at": "2026-12-17T11:48:23+08:00",
+        "status": "available",
+        "remaining_attempts": 3
+      }
+    },
+    {
+      "id": "adv-018",
+      "ordinal": 18,
+      "world_id": "beach",
+      "tab": 4,
+      "world_slot": 2,
+      "stage": "第9天",
+      "title": "巨浪沙滩-第9天",
+      "duration": "04:00:00",
+      "duration_seconds": 14400,
+      "initial": {
+        "status": "available",
+        "attempts": 3
+      },
+      "icon": "assets/plants/adv-018.png",
+      "name": "鳄梨",
+      "name_source": "用户确认 2026-12-17",
+      "name_confirmed_at": "2026-12-17",
+      "current_observation": {
+        "at": "2026-12-17T11:48:23+08:00",
+        "status": "available",
+        "remaining_attempts": 3
+      }
+    },
+    {
+      "id": "adv-019",
+      "ordinal": 19,
+      "world_id": "ice_age",
+      "tab": 4,
+      "world_slot": 1,
+      "stage": "第7天",
+      "title": "冰河世界-第7天",
+      "duration": "08:00:00",
+      "duration_seconds": 28800,
+      "initial": {
+        "status": "available",
+        "attempts": 2
+      },
+      "icon": "assets/plants/adv-019.png",
+      "name": "火焰豌豆射手",
+      "name_source": "用户确认 2026-12-17",
+      "name_confirmed_at": "2026-12-17",
+      "current_observation": {
+        "at": "2026-12-17T11:48:23+08:00",
+        "status": "available",
+        "remaining_attempts": 2
+      }
+    },
+    {
+      "id": "adv-020",
+      "ordinal": 20,
+      "world_id": "sky_city",
+      "tab": 5,
+      "world_slot": 1,
+      "stage": "第2天",
+      "title": "天空之城-第2天",
+      "duration": "08:00:00",
+      "duration_seconds": 28800,
+      "initial": {
+        "status": "available",
+        "attempts": 2
+      },
+      "icon": "assets/plants/adv-020.png",
+      "name": "旋转芜菁",
+      "name_source": "用户确认 2026-12-17",
+      "name_confirmed_at": "2026-12-17",
+      "current_observation": {
+        "at": "2026-12-17T11:48:23+08:00",
+        "status": "available",
+        "remaining_attempts": 2
+      }
+    },
+    {
+      "id": "adv-021",
+      "ordinal": 21,
+      "world_id": "sky_city",
+      "tab": 5,
+      "world_slot": 2,
+      "stage": "第7天",
+      "title": "天空之城-第7天",
+      "duration": "02:00:00",
+      "duration_seconds": 7200,
+      "initial": {
+        "status": "locked",
+        "attempts": null
+      },
+      "icon": "assets/plants/adv-021.png",
+      "name": "旋涡枇杷",
+      "name_source": "用户确认 2026-12-17",
+      "name_confirmed_at": "2026-12-17",
+      "unlocked_observed_at": "2026-12-17T11:48:23+08:00",
+      "current_observation": {
+        "at": "2026-12-17T11:48:23+08:00",
+        "status": "available",
+        "remaining_attempts": 5
+      }
+    },
+    {
+      "id": "adv-022",
+      "ordinal": 22,
+      "world_id": "sky_city",
+      "tab": 5,
+      "world_slot": 3,
+      "stage": "第9天",
+      "title": "天空之城-第9天",
+      "duration": "04:00:00",
+      "duration_seconds": 14400,
+      "initial": {
+        "status": "locked",
+        "attempts": null
+      },
+      "icon": "assets/plants/adv-022.png",
+      "name": "电离红掌",
+      "name_source": "用户确认 2026-12-17",
+      "name_confirmed_at": "2026-12-17",
+      "unlocked_observed_at": "2026-12-17T11:48:23+08:00",
+      "current_observation": {
+        "at": "2026-12-17T11:48:23+08:00",
+        "status": "available",
+        "remaining_attempts": 3
+      }
+    },
+    {
+      "id": "adv-023",
+      "ordinal": 23,
+      "world_id": "lost_city",
+      "tab": 5,
+      "world_slot": 1,
+      "stage": "第2天",
+      "title": "失落之城-第2天",
+      "duration": "08:00:00",
+      "duration_seconds": 28800,
+      "initial": {
+        "status": "available",
+        "attempts": 2
+      },
+      "icon": "assets/plants/adv-023.png",
+      "name": "红针花",
+      "name_source": "用户确认 2026-12-17",
+      "name_confirmed_at": "2026-12-17",
+      "current_observation": {
+        "at": "2026-12-17T11:48:23+08:00",
+        "status": "available",
+        "remaining_attempts": 1
+      }
+    },
+    {
+      "id": "adv-024",
+      "ordinal": 24,
+      "world_id": "lost_city",
+      "tab": 5,
+      "world_slot": 2,
+      "stage": "第17天",
+      "title": "失落之城-第17天",
+      "duration": "02:00:00",
+      "duration_seconds": 7200,
+      "initial": {
+        "status": "available",
+        "attempts": 5
+      },
+      "icon": "assets/plants/adv-024.png",
+      "name": "波罗蜜",
+      "name_source": "用户确认 2026-12-17",
+      "name_confirmed_at": "2026-12-17",
+      "current_observation": {
+        "at": "2026-12-17T11:48:23+08:00",
+        "status": "available",
+        "remaining_attempts": 5
+      }
+    },
+    {
+      "id": "adv-025",
+      "ordinal": 25,
+      "world_id": "rock_age",
+      "tab": 6,
+      "world_slot": 1,
+      "stage": "第2天",
+      "title": "摇滚年代-第2天",
+      "duration": "08:00:00",
+      "duration_seconds": 28800,
+      "initial": {
+        "status": "available",
+        "attempts": 2
+      },
+      "icon": "assets/plants/adv-025.png",
+      "name": "潜伏芹菜",
+      "name_source": "用户确认 2026-12-17",
+      "name_confirmed_at": "2026-12-17",
+      "current_observation": {
+        "at": "2026-12-17T11:48:23+08:00",
+        "status": "available",
+        "remaining_attempts": 2
+      }
+    },
+    {
+      "id": "adv-026",
+      "ordinal": 26,
+      "world_id": "rock_age",
+      "tab": 6,
+      "world_slot": 2,
+      "stage": "第9天",
+      "title": "摇滚年代-第9天",
+      "duration": "02:00:00",
+      "duration_seconds": 7200,
+      "initial": {
+        "status": "available",
+        "attempts": 5
+      },
+      "icon": "assets/plants/adv-026.png",
+      "name": "复活萝卜",
+      "name_source": "用户确认 2026-12-17",
+      "name_confirmed_at": "2026-12-17",
+      "current_observation": {
+        "at": "2026-12-17T11:48:23+08:00",
+        "status": "available",
+        "remaining_attempts": 5
+      }
+    },
+    {
+      "id": "adv-027",
+      "ordinal": 27,
+      "world_id": "dino",
+      "tab": 6,
+      "world_slot": 1,
+      "stage": "第5天",
+      "title": "恐龙危机-第5天",
+      "duration": "08:00:00",
+      "duration_seconds": 28800,
+      "initial": {
+        "status": "available",
+        "attempts": 2
+      },
+      "icon": "assets/plants/adv-027.png",
+      "name": "原始豌豆射手",
+      "name_source": "用户确认 2026-12-17",
+      "name_confirmed_at": "2026-12-17",
+      "current_observation": {
+        "at": "2026-12-17T11:48:23+08:00",
+        "status": "available",
+        "remaining_attempts": 2
+      }
+    },
+    {
+      "id": "adv-028",
+      "ordinal": 28,
+      "world_id": "dino",
+      "tab": 6,
+      "world_slot": 2,
+      "stage": "第9天",
+      "title": "恐龙危机-第9天",
+      "duration": "02:00:00",
+      "duration_seconds": 7200,
+      "initial": {
+        "status": "available",
+        "attempts": 5
+      },
+      "icon": "assets/plants/adv-028.png",
+      "name": "香水蘑菇",
+      "name_source": "用户确认 2026-12-17",
+      "name_confirmed_at": "2026-12-17",
+      "current_observation": {
+        "at": "2026-12-17T11:48:23+08:00",
+        "status": "available",
+        "remaining_attempts": 5
+      }
+    },
+    {
+      "id": "adv-029",
+      "ordinal": 29,
+      "world_id": "modern",
+      "tab": 7,
+      "world_slot": 1,
+      "stage": "第2天",
+      "title": "摩登世界-第2天",
+      "duration": "08:00:00",
+      "duration_seconds": 28800,
+      "initial": {
+        "status": "available",
+        "attempts": 2
+      },
+      "icon": "assets/plants/adv-029.png",
+      "name": "毒影菇",
+      "name_source": "用户确认 2026-12-17",
+      "name_confirmed_at": "2026-12-17",
+      "current_observation": {
+        "at": "2026-12-17T11:48:23+08:00",
+        "status": "available",
+        "remaining_attempts": 2
+      }
+    },
+    {
+      "id": "adv-030",
+      "ordinal": 30,
+      "world_id": "modern",
+      "tab": 7,
+      "world_slot": 2,
+      "stage": "第13天",
+      "title": "摩登世界-第13天",
+      "duration": "02:00:00",
+      "duration_seconds": 7200,
+      "initial": {
+        "status": "available",
+        "attempts": 5
+      },
+      "icon": "assets/plants/adv-030.png",
+      "name": "月光花",
+      "name_source": "用户确认 2026-12-17",
+      "name_confirmed_at": "2026-12-17",
+      "current_observation": {
+        "at": "2026-12-17T11:48:23+08:00",
+        "status": "available",
+        "remaining_attempts": 5
+      }
+    },
+    {
+      "id": "adv-031",
+      "ordinal": 31,
+      "world_id": "steam",
+      "tab": 7,
+      "world_slot": 1,
+      "stage": "第6天",
+      "title": "蒸汽时代-第6天",
+      "duration": "08:00:00",
+      "duration_seconds": 28800,
+      "initial": {
+        "status": "available",
+        "attempts": 2
+      },
+      "icon": "assets/plants/adv-031.png",
+      "name": "番莲工程师",
+      "name_source": "用户确认 2026-12-17",
+      "name_confirmed_at": "2026-12-17",
+      "current_observation": {
+        "at": "2026-12-17T11:48:23+08:00",
+        "status": "available",
+        "remaining_attempts": 2
+      }
+    },
+    {
+      "id": "adv-032",
+      "ordinal": 32,
+      "world_id": "steam",
+      "tab": 7,
+      "world_slot": 2,
+      "stage": "第11天",
+      "title": "蒸汽时代-第11天",
+      "duration": "02:00:00",
+      "duration_seconds": 7200,
+      "initial": {
+        "status": "available",
+        "attempts": 5
+      },
+      "icon": "assets/plants/adv-032.png",
+      "name": "莲藕射手",
+      "name_source": "用户确认 2026-12-17",
+      "name_confirmed_at": "2026-12-17",
+      "current_observation": {
+        "at": "2026-12-17T11:48:23+08:00",
+        "status": "available",
+        "remaining_attempts": 5
+      }
+    },
+    {
+      "id": "adv-033",
+      "ordinal": 33,
+      "world_id": "renaissance",
+      "tab": 8,
+      "world_slot": 1,
+      "stage": "第3天",
+      "title": "复兴时代-第3天",
+      "duration": "02:00:00",
+      "duration_seconds": 7200,
+      "initial": {
+        "status": "available",
+        "attempts": 5
+      },
+      "icon": "assets/plants/adv-033.png",
+      "name": "冬瓜守卫",
+      "name_source": "用户确认 2026-12-17",
+      "name_confirmed_at": "2026-12-17",
+      "current_observation": {
+        "at": "2026-12-17T11:48:23+08:00",
+        "status": "available",
+        "remaining_attempts": 5
+      }
+    },
+    {
+      "id": "adv-034",
+      "ordinal": 34,
+      "world_id": "renaissance",
+      "tab": 8,
+      "world_slot": 2,
+      "stage": "第8天",
+      "title": "复兴时代-第8天",
+      "duration": "08:00:00",
+      "duration_seconds": 28800,
+      "initial": {
+        "status": "available",
+        "attempts": 2
+      },
+      "icon": "assets/plants/adv-034.png",
+      "name": "芦荟医师",
+      "name_source": "用户确认 2026-12-17",
+      "name_confirmed_at": "2026-12-17",
+      "current_observation": {
+        "at": "2026-12-17T11:48:23+08:00",
+        "status": "available",
+        "remaining_attempts": 2
+      }
+    },
+    {
+      "id": "adv-035",
+      "ordinal": 35,
+      "world_id": "peaceful",
+      "tab": 8,
+      "world_slot": 1,
+      "stage": "第3天",
+      "title": "平安时代-第3天",
+      "duration": "02:00:00",
+      "duration_seconds": 7200,
+      "initial": {
+        "status": "available",
+        "attempts": 5
+      },
+      "icon": "assets/plants/adv-035.png",
+      "name": "石斛防风网",
+      "name_source": "用户确认 2026-12-17",
+      "name_confirmed_at": "2026-12-17",
+      "current_observation": {
+        "at": "2026-12-17T11:48:23+08:00",
+        "status": "available",
+        "remaining_attempts": 5
+      }
+    },
+    {
+      "id": "adv-036",
+      "ordinal": 36,
+      "world_id": "peaceful",
+      "tab": 8,
+      "world_slot": 2,
+      "stage": "第8天",
+      "title": "平安时代-第8天",
+      "duration": "08:00:00",
+      "duration_seconds": 28800,
+      "initial": {
+        "status": "available",
+        "attempts": 2
+      },
+      "icon": "assets/plants/adv-036.png",
+      "name": "千金藤",
+      "name_source": "用户确认 2026-12-17",
+      "name_confirmed_at": "2026-12-17",
+      "current_observation": {
+        "at": "2026-12-17T11:48:23+08:00",
+        "status": "available",
+        "remaining_attempts": 2
+      }
+    },
+    {
+      "id": "adv-037",
+      "ordinal": 37,
+      "world_id": "undersea",
+      "tab": 9,
+      "world_slot": 1,
+      "stage": "第5天",
+      "title": "海底世界-第5天",
+      "duration": "02:00:00",
+      "duration_seconds": 7200,
+      "initial": {
+        "status": "available",
+        "attempts": 5
+      },
+      "icon": "assets/plants/adv-037.png",
+      "name": "海蘑菇",
+      "name_source": "用户确认 2026-12-17",
+      "name_confirmed_at": "2026-12-17",
+      "current_observation": {
+        "at": "2026-12-17T11:48:23+08:00",
+        "status": "available",
+        "remaining_attempts": 5
+      }
+    },
+    {
+      "id": "adv-038",
+      "ordinal": 38,
+      "world_id": "undersea",
+      "tab": 9,
+      "world_slot": 2,
+      "stage": "第20天",
+      "title": "海底世界-第20天",
+      "duration": "08:00:00",
+      "duration_seconds": 28800,
+      "initial": {
+        "status": "available",
+        "attempts": 2
+      },
+      "icon": "assets/plants/adv-038.png",
+      "name": "噗噗鱼藤",
+      "name_source": "用户确认 2026-12-17",
+      "name_confirmed_at": "2026-12-17",
+      "current_observation": {
+        "at": "2026-12-17T11:48:23+08:00",
+        "status": "available",
+        "remaining_attempts": 2
+      }
+    },
+    {
+      "id": "adv-039",
+      "ordinal": 39,
+      "world_id": "moon",
+      "tab": 9,
+      "world_slot": 1,
+      "stage": "第3天",
+      "title": "月球基地-第3天",
+      "duration": "08:00:00",
+      "duration_seconds": 28800,
+      "initial": {
+        "status": "exhausted",
+        "attempts": 0
+      },
+      "icon": "assets/plants/adv-039.png",
+      "name": "宇宙豌豆射手",
+      "name_source": "用户确认 2026-12-17",
+      "name_confirmed_at": "2026-12-17",
+      "unlocked_observed_at": "2026-12-17T11:48:23+08:00",
+      "current_observation": {
+        "at": "2026-12-17T11:48:23+08:00",
+        "status": "available",
+        "remaining_attempts": 2
+      }
+    },
+    {
+      "id": "adv-040",
+      "ordinal": 40,
+      "world_id": "moon",
+      "tab": 9,
+      "world_slot": 2,
+      "stage": "第8天",
+      "title": "月球基地-第8天",
+      "duration": "02:00:00",
+      "duration_seconds": 7200,
+      "initial": {
+        "status": "available",
+        "attempts": 5
+      },
+      "icon": "assets/plants/adv-040.png",
+      "name": "重力树",
+      "name_source": "用户确认 2026-12-17",
+      "name_confirmed_at": "2026-12-17",
+      "unlocked_observed_at": "2026-12-17T11:48:23+08:00",
+      "current_observation": {
+        "at": "2026-12-17T11:48:23+08:00",
+        "status": "available",
+        "remaining_attempts": 5
+      }
+    }
+  ],
+  "roster_updated_at": "2026-12-17"
+}

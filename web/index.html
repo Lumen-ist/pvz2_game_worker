@@ -1,0 +1,392 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>花园事务台 · 植物大战僵尸2 本地控制台</title>
+  <link rel="stylesheet" href="/web/styles.css">
+</head>
+<body>
+  <svg xmlns="http://www.w3.org/2000/svg" class="svg-sprite" aria-hidden="true">
+    <symbol id="i-leaf" viewBox="0 0 24 24"><path d="M11 20A7 7 0 0 1 4 13c0-5 5-9 16-9 0 11-4 16-9 16-1.5 0-3-.4-4.2-1.2"/><path d="M4 21c2.5-7 7-11 13-14"/></symbol>
+    <symbol id="i-compass" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m15.5 8.5-2.1 4.9-4.9 2.1 2.1-4.9z"/></symbol>
+    <symbol id="i-calendar" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M8 3v4M16 3v4M3 10h18M8 14h.01M12 14h.01M16 14h.01M8 17.5h.01M12 17.5h.01"/></symbol>
+    <symbol id="i-heart" viewBox="0 0 24 24"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1.1-1.1a5.5 5.5 0 0 0-7.8 7.8l1.1 1.1L12 21l7.8-7.5 1.1-1.1a5.5 5.5 0 0 0-.1-7.8z"/></symbol>
+    <symbol id="i-gamepad" viewBox="0 0 24 24"><path d="M7 8h10a5 5 0 0 1 4.7 6.7l-1.1 3a3 3 0 0 1-5.2.9L14 16h-4l-1.4 2.6a3 3 0 0 1-5.2-.9l-1.1-3A5 5 0 0 1 7 8z"/><path d="M7.5 11v4M5.5 13h4M16 11.5h.01M18.5 14h.01"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M21 12a9 9 0 0 0-15.5-6.4L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 15.5 6.4L21 16"/><path d="M21 21v-5h-5"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 4.5v15l12-7.5z" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24"><rect x="4.5" y="10.5" width="15" height="10.5" rx="2.5"/><path d="M8 10.5V7a4 4 0 0 1 8 0v3.5M12 14.5v2.5"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="m4.5 12.5 5 5 10-11"/></symbol>
+    <symbol id="i-alert" viewBox="0 0 24 24"><path d="M10.3 4.2 2.6 17.5A2 2 0 0 0 4.3 20.5h15.4a2 2 0 0 0 1.7-3L13.7 4.2a2 2 0 0 0-3.4 0z"/><path d="M12 9v4.5M12 17h.01"/></symbol>
+    <symbol id="i-list" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11"/><path d="M4 6h.01M4 12h.01M4 18h.01"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.5 15.5 5 5"/></symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m8.5 12 2.5 2.5 4.5-5"/></symbol>
+    <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m8 10 4 4 4-4"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+    <symbol id="i-grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></symbol>
+    <symbol id="i-sprout" viewBox="0 0 24 24"><path d="M12 22V10"/><path d="M12 13C7 13 4 10 4 5c5 0 8 3 8 8z"/><path d="M12 10c0-5 3-7 8-7 0 5-3 8-8 8z"/></symbol>
+    <symbol id="i-hourglass" viewBox="0 0 24 24"><path d="M6 3h12M6 21h12M7 3c0 5 2 6 5 9-3 3-5 4-5 9M17 3c0 5-2 6-5 9 3 3 5 4 5 9"/></symbol>
+    <symbol id="i-gift" viewBox="0 0 24 24"><rect x="3" y="8" width="18" height="4" rx="1"/><path d="M5 12v8h14v-8M12 8v12M12 8C8 8 7 3.5 9.5 3.5 11.5 3.5 12 6 12 8zm0 0c4 0 5-4.5 2.5-4.5C12.5 3.5 12 6 12 8z"/></symbol>
+    <symbol id="i-hourglass-full" viewBox="0 0 24 24"><path d="M6 3h12M6 21h12M7 3c0 5 2 6 5 9-3 3-5 4-5 9M17 3c0 5-2 6-5 9 3 3 5 4 5 9"/><path d="M9 19h6l-3-4z" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-spark" viewBox="0 0 24 24"><path d="m12 3 1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/><path d="m19 16 .7 1.8L21.5 19l-1.8.7L19 21.5l-.7-1.8L16.5 19l1.8-1.2z"/></symbol>
+    <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-coins" viewBox="0 0 24 24"><ellipse cx="12" cy="6.5" rx="7.5" ry="3.5"/><path d="M4.5 6.5v5c0 1.9 3.4 3.5 7.5 3.5s7.5-1.6 7.5-3.5v-5"/><path d="M4.5 11.5v5c0 1.9 3.4 3.5 7.5 3.5s7.5-1.6 7.5-3.5v-5"/></symbol>
+    <symbol id="i-bolt" viewBox="0 0 24 24"><path d="m13.5 2-9 12h7l-1 8 9-12h-7z"/></symbol>
+    <symbol id="i-swipe" viewBox="0 0 24 24"><path d="M4 12h16M7 9l-3 3 3 3M17 9l3 3-3 3"/><path d="M9 5.5a3 3 0 0 1 6 0v5"/></symbol>
+    <symbol id="i-repeat" viewBox="0 0 24 24"><path d="m17 2 4 4-4 4"/><path d="M3 11V9a3 3 0 0 1 3-3h15"/><path d="m7 22-4-4 4-4"/><path d="M21 13v2a3 3 0 0 1-3 3H3"/></symbol>
+    <symbol id="i-seed" viewBox="0 0 24 24"><path d="M12 22V8"/><path d="M12 12c-5 0-8-3-8-8 5 0 8 3 8 8z"/><path d="M12 8c0-4 3-6 8-6 0 4-3 6-8 6z"/><circle cx="12" cy="12" r="1"/></symbol>
+  </svg>
+
+  <div class="ambient ambient-one"></div>
+  <div class="ambient ambient-two"></div>
+  <div class="noise"></div>
+
+  <div class="app-shell">
+    <aside class="sidebar">
+      <a class="brand" href="#top" aria-label="花园事务台首页">
+        <span class="brand-mark"><svg class="icon"><use href="#i-leaf"/></svg></span>
+        <span class="brand-text"><strong>花园事务台</strong><small>PVZ2 · LOCAL OPS</small></span>
+      </a>
+
+      <div class="side-section-label">工作台</div>
+      <nav class="side-nav" aria-label="功能导航">
+        <button class="nav-item is-active" type="button" data-view="coinfarm" id="navCoinfarm">
+          <span class="nav-icon nav-icon-gold"><svg class="icon"><use href="#i-coins"/></svg></span>
+          <span class="nav-copy"><strong>金币工坊</strong><small>功夫18 · 金币循环</small></span>
+        </button>
+        <button class="nav-item" type="button" data-view="adventure" id="navAdventure">
+          <span class="nav-icon"><svg class="icon"><use href="#i-compass"/></svg></span>
+          <span class="nav-copy"><strong>植物探险</strong><small>Adventure board</small></span>
+          <span class="nav-pip"></span>
+        </button>
+        <button class="nav-item" type="button" data-view="signin" id="navSignin">
+          <span class="nav-icon"><svg class="icon"><use href="#i-calendar"/></svg></span>
+          <span class="nav-copy"><strong>每日签到</strong><small>自适应月历 · 只领一次</small></span>
+        </button>
+        <button class="nav-item is-planned" type="button" data-soon="好友点赞功能位已预留，核心任务/monitor/日志可直接复用。" title="下一阶段接入">
+          <span class="nav-icon"><svg class="icon"><use href="#i-heart"/></svg></span>
+          <span class="nav-copy"><strong>好友点赞</strong><small>日常 · 一键点赞</small></span>
+          <span class="planned-tag">规划中</span>
+        </button>
+        <a class="nav-item" href="#activity" data-view-link="adventure">
+          <span class="nav-icon"><svg class="icon"><use href="#i-list"/></svg></span>
+          <span class="nav-copy"><strong>执行流水</strong><small>Task monitor</small></span>
+          <span class="nav-pip"></span>
+        </a>
+      </nav>
+
+      <div class="side-bottom">
+        <div class="local-card">
+          <div class="local-top"><span class="pulse-dot" id="onlineDot"></span><strong id="onlineText">连接本地服务</strong></div>
+          <p>仅监听 <code>127.0.0.1</code><br>数据与截图只留在本机</p>
+        </div>
+        <div class="side-version">LOCAL CONSOLE <span>v2.0</span></div>
+      </div>
+    </aside>
+
+    <main class="main" id="top">
+      <header class="topbar">
+        <div class="crumbs"><span>工作台</span><i>/</i><b id="crumbCurrent">金币工坊</b></div>
+        <div class="top-actions">
+          <div class="sync-chip coin-chip" id="coinTopChip" title="最近一次从游戏内读到的金币余额">
+            <svg class="icon"><use href="#i-coins"/></svg>
+            <span>金币余额</span><strong id="coinTopBalance">读取中…</strong>
+          </div>
+          <div class="sync-chip" title="状态数据库最近一次同步时间">
+            <svg class="icon"><use href="#i-clock"/></svg>
+            <span>上次同步</span><strong id="lastSyncText">读取中…</strong>
+          </div>
+          <button class="btn btn-ghost" id="btnOpenGame" type="button" title="启动或接管游戏到稳定主界面">
+            <svg class="icon"><use href="#i-gamepad"/></svg><span>启动 / 接管游戏</span>
+          </button>
+          <button class="btn btn-gold" id="btnRefresh" type="button" hidden>
+            <svg class="icon"><use href="#i-refresh"/></svg><span>同步探险状态</span>
+          </button>
+        </div>
+      </header>
+
+      <section class="cf-view" id="coinfarmView" aria-label="金币工坊">
+        <div class="cf-hero">
+          <div class="cf-hero-copy">
+            <div class="cf-eyebrow"><span>FEATURE 00</span><i></i> GOLD WORKSHOP · KUNG FU 18</div>
+            <h1>金币工坊<span class="cf-title-mark">.</span></h1>
+            <p class="cf-lede">从任意世界地图自动前往<strong>功夫世界第18天</strong>，空卡组也会自己整理<strong>原始向日葵 → 变身茄子 → 白萝卜</strong>并补齐8槽。解锁后约1秒在<strong>最左三列连续种下15株</strong>灰色复制体，立刻开战、划屏收币、读数稳定即暂停。</p>
+            <div class="cf-chips">
+              <span><svg class="icon"><use href="#i-compass"/></svg>18 个世界 · 环形最短定位</span>
+              <span><svg class="icon"><use href="#i-seed"/></svg><b>三列15株</b> · 18ms连种</span>
+              <span><svg class="icon"><use href="#i-coins"/></svg><b>4,500–5,000</b> 金币 / 轮</span>
+            </div>
+          </div>
+          <div class="cf-coin-stage" aria-hidden="true">
+            <div class="cf-glow"></div>
+            <div class="cf-orbit cf-orbit-a"></div>
+            <div class="cf-orbit cf-orbit-b"></div>
+            <div class="cf-big-coin"><svg class="icon"><use href="#i-coins"/></svg></div>
+            <span class="cf-spark cf-s1">✦</span><span class="cf-spark cf-s2">✦</span><span class="cf-spark cf-s3">·</span><span class="cf-spark cf-s4">✦</span>
+            <div class="cf-float-tag cf-tag-one"><strong>×15</strong><small>三列同步变身株</small></div>
+            <div class="cf-float-tag cf-tag-two"><svg class="icon"><use href="#i-coins"/></svg><span><strong>+4,500–5,000</strong><small>实测单轮金币 · 5,000封顶</small></span></div>
+          </div>
+        </div>
+
+        <div class="cf-layout">
+          <div class="cf-main-col">
+            <section class="cf-card cf-console glass" aria-labelledby="cfPlanTitle">
+              <div class="cf-card-head">
+                <div>
+                  <div class="panel-kicker"><span>FARM PLAN</span></div>
+                  <h2 id="cfPlanTitle">本轮计划</h2>
+                </div>
+                <span class="cf-state-pill" id="cfHeroState"><i></i> 等待启动</span>
+              </div>
+              <div class="cf-console-body">
+                <div class="cf-plan-control">
+                  <label class="cf-label">循环次数</label>
+                  <div class="cf-rounds" id="cfRounds" role="group" aria-label="循环次数">
+                    <button class="cf-round" type="button" data-rounds="10">10 轮<small>定量</small></button>
+                    <button class="cf-round" type="button" data-rounds="20">20 轮<small>稳刷</small></button>
+                    <button class="cf-round" type="button" data-rounds="50">50 轮<small>长刷</small></button>
+                    <label class="cf-round cf-round-custom" id="cfCustomRound" title="自定义轮数，范围1到500">
+                      <span class="cf-custom-label">自定义</span>
+                      <input id="cfCustomRounds" type="number" inputmode="numeric" min="1" max="500" step="1" placeholder="1–500" aria-label="自定义轮数，1到500">
+                      <span class="cf-custom-unit">轮</span>
+                    </label>
+                    <button class="cf-round is-active" type="button" data-rounds="0">连续刷<small>手动停</small></button>
+                  </div>
+                  <div class="cf-actions">
+                    <button class="cf-start-btn" id="cfStart" type="button">
+                      <span class="cf-start-icon"><svg class="icon"><use href="#i-play"/></svg></span>
+                      <span><strong id="cfStartLabel">开始刷金币</strong><small>自动定位 · 空卡组自动重选 · 安全回地图</small></span>
+                    </button>
+                    <button class="cf-stop-btn" id="cfStop" type="button" hidden>
+                      <svg class="icon"><use href="#i-stop"/></svg><span>完成本轮后安全停止</span>
+                    </button>
+                  </div>
+                  <p class="cf-precondition"><svg class="icon"><use href="#i-shield"/></svg><span>运行前只需让游戏停在<strong>任意世界地图</strong>、<strong>功夫世界地图</strong>或选植物界面；脚本会从星系最短路线定位功夫世界并找第18天。<strong>卡组为空或不是目标阵容时，会自动清空重选并补满8槽</strong>；之后每轮重开复用，不重复选卡。<strong>连续刷</strong>随时可安全停止。</span></p>
+                </div>
+                <div class="cf-metrics">
+                  <article class="cf-metric cf-metric-gold">
+                    <span class="cf-metric-label"><svg class="icon"><use href="#i-coins"/></svg>当前金币余额</span>
+                    <strong id="cfBalance">—</strong>
+                    <small id="cfBalanceNote">等待实机读数</small>
+                  </article>
+                  <article class="cf-metric">
+                    <span class="cf-metric-label">最近一次收益</span>
+                    <strong id="cfLastGain">—</strong>
+                    <small id="cfLastGainNote">完成一轮后更新</small>
+                  </article>
+                  <article class="cf-metric">
+                    <span class="cf-metric-label">已自动完成</span>
+                    <strong id="cfTotalRounds">0 <em>轮</em></strong>
+                    <small id="cfLastRunNote">尚无运行记录</small>
+                  </article>
+                </div>
+              </div>
+            </section>
+
+            <section class="cf-card cf-history glass" aria-labelledby="cfHistoryTitle">
+              <div class="cf-card-head">
+                <div>
+                  <div class="panel-kicker"><span>RUN HISTORY</span></div>
+                  <h2 id="cfHistoryTitle">最近运行</h2>
+                </div>
+                <span class="cf-flow-note">用时为本机实测 · 收益为游戏内真实读数</span>
+              </div>
+              <div class="cf-history-wrap">
+                <table class="cf-history-table">
+                  <thead><tr><th>开始时间</th><th>状态</th><th>完成轮数</th><th>总用时</th><th>金币收益</th><th>结算余额</th></tr></thead>
+                  <tbody id="cfHistory"><tr><td colspan="6" class="cf-empty-row">还没有运行记录，选择轮数后开始第一轮金币之旅。</td></tr></tbody>
+                </table>
+              </div>
+            </section>
+          </div>
+
+          <aside class="cf-side-col">
+            <section class="activity-panel cf-monitor glass" aria-live="polite" aria-labelledby="cfMonitorTitle">
+              <div class="activity-head">
+                <div>
+                  <div class="panel-kicker"><span>LIVE FARM</span></div>
+                  <h2 id="cfMonitorTitle">实况 · 金币流水</h2>
+                </div>
+                <span class="task-badge badge-idle" id="cfTaskBadge">待命中</span>
+              </div>
+              <div id="cfTaskSummary" class="task-summary">等待任务。开始后，这里会实时滚动种植、强化掉落、金币读数与暂停重开日志。</div>
+              <div class="progress-track" id="cfProgressTrack"><div class="progress-fill" id="cfProgressBar"></div></div>
+              <div class="progress-label"><span id="cfTaskStep">等待任务</span><span id="cfTaskPercent">0%</span></div>
+              <div class="event-log cf-event-log" id="cfEventLog"></div>
+              <button class="btn btn-danger-ghost btn-wide" id="cfCancel" type="button" hidden>完成本轮后安全停止</button>
+            </section>
+
+          </aside>
+        </div>
+      </section>
+
+      <section class="hero" data-adventure-only hidden>
+        <div class="hero-copy">
+          <div class="eyebrow"><span>FEATURE 01</span><i></i> ADVENTURE BOARD</div>
+          <h1>植物探险<span class="title-mark">.</span></h1>
+          <p>九个页签、十八个世界，每片拼图都在这里。看清状态，选你想要的，剩下的交给自动化。</p>
+          <div class="hero-chips">
+            <span><svg class="icon"><use href="#i-grid"/></svg><b id="heroTabs">9</b> 个世界页签</span>
+            <span><svg class="icon"><use href="#i-sprout"/></svg><b id="heroWorlds">18</b> 个世界</span>
+            <span><svg class="icon"><use href="#i-list"/></svg><b id="heroTotal">40</b> 个探险位置</span>
+          </div>
+        </div>
+        <div class="squad-card">
+          <div class="squad-orb"><svg class="icon"><use href="#i-sprout"/></svg></div>
+          <div class="squad-content">
+            <div class="squad-label">空闲探险小队</div>
+            <div class="squad-number"><strong id="squadIdle">4</strong><span>/ <b id="squadTotal">4</b></span></div>
+            <div class="squad-dots" id="squadDots" aria-hidden="true"></div>
+          </div>
+          <div class="squad-caption">每个空闲小队<br>可开始一项探险</div>
+        </div>
+      </section>
+
+      <section class="stats" id="stats" aria-label="状态概览" data-adventure-only hidden></section>
+
+      <section class="claim-strip glass" id="rewardClaim" aria-labelledby="claimTitle" data-adventure-only hidden>
+        <div class="claim-orb"><svg class="icon"><use href="#i-gift"/></svg></div>
+        <div class="claim-main">
+          <div class="claim-title-row">
+            <div>
+              <div class="panel-kicker"><span>REWARD PICKUP</span></div>
+              <h2 id="claimTitle">探险奖励领取</h2>
+            </div>
+            <span class="claim-badge" id="claimBadge">正在计算…</span>
+          </div>
+          <p class="claim-hint" id="claimHint">读取本地探险开始时间、时长与历史队伍，预测哪些奖励已经可以领取。</p>
+          <div class="claim-candidates" id="claimCandidates"></div>
+        </div>
+        <div class="claim-action">
+          <button class="claim-btn" id="btnClaim" type="button">
+            <span class="claim-btn-icon"><svg class="icon"><use href="#i-gift"/></svg></span>
+            <span><strong id="btnClaimText">一键领取已完成</strong><small id="btnClaimNote">按时间预测快速定位 · 直接完成 · 不看广告</small></span>
+          </button>
+        </div>
+      </section>
+
+      <div class="workspace" data-adventure-only hidden>
+        <div class="content-column">
+          <section class="toolbar glass" aria-label="筛选植物">
+            <label class="search-box" for="searchInput">
+              <svg class="icon"><use href="#i-search"/></svg>
+              <input id="searchInput" type="search" autocomplete="off" placeholder="搜索编号、世界或关卡，例如 #17 / 失落之城">
+              <kbd>Ctrl K</kbd>
+            </label>
+            <div class="toolbar-row">
+              <div class="filter-pills" id="statusFilters" role="group" aria-label="按状态筛选"></div>
+              <label class="world-select-label" for="worldFilter">
+                <span>世界</span>
+                <select id="worldFilter" aria-label="按世界筛选"></select>
+                <svg class="icon"><use href="#i-chevron"/></svg>
+              </label>
+            </div>
+          </section>
+
+          <div class="list-summary"><span id="filterSummary">显示全部探险位置</span><button id="btnClearFilter" class="text-btn" type="button" hidden>清除筛选</button></div>
+          <section id="worlds" class="worlds" aria-live="polite"></section>
+          <div id="emptyState" class="empty-state glass" hidden>
+            <div class="empty-art"><svg class="icon"><use href="#i-search"/></svg></div>
+            <h3>这里暂时没有匹配的植物</h3>
+            <p>换一个关键词或状态试试看。</p>
+            <button class="btn btn-ghost" id="btnResetFilters" type="button">重置筛选</button>
+          </div>
+
+          <section class="catalog-note glass">
+            <div class="catalog-note-icon"><svg class="icon"><use href="#i-spark"/></svg></div>
+            <div>
+              <strong>关于植物名字与图片</strong>
+              <p>目前 40 项先用全局序号标识；36 个可查看的奖励拼图已从你的实机截屏裁剪。被“次数耗尽 / 未解锁”遮住的 4 个位置保留编号与归属世界，等待你后续告诉我名字。</p>
+            </div>
+          </section>
+        </div>
+
+        <aside class="right-rail">
+          <section class="selection-panel glass" id="selectionPanel">
+            <div class="panel-kicker"><span>YOUR PICKS</span><span class="selection-count" id="selectionCount">0 项</span></div>
+            <h2>本次出战</h2>
+            <div class="capacity-row">
+              <div><span class="capacity-label">小队容量</span><strong id="capacityText">0 / 4</strong></div>
+              <div class="capacity-dots" id="capacityDots"></div>
+            </div>
+            <div class="selected-list" id="selectedList"></div>
+            <div class="selection-hint" id="selectionHint">从左侧勾选状态为“可开始”的植物。</div>
+            <button class="btn btn-primary btn-wide" id="btnStart" type="button" disabled>
+              <svg class="icon"><use href="#i-play"/></svg><span id="btnStartText">开始所选探险</span>
+            </button>
+            <button class="text-btn clear-btn" id="btnClearSelection" type="button" hidden>清空选择</button>
+            <div class="safety-note">
+              <svg class="icon"><use href="#i-shield"/></svg>
+              <p>只点行内<strong>开始</strong>、弹窗<strong>自动选择</strong>，确认开始按钮变紫后才点<strong>开始探险</strong>。不花钻石买次数，不中止他人探险。</p>
+            </div>
+          </section>
+
+          <section class="activity-panel glass" id="activity" aria-live="polite">
+            <div class="activity-head">
+              <div>
+                <div class="panel-kicker"><span>LIVE ACTIVITY</span></div>
+                <h2>执行流水</h2>
+              </div>
+              <span class="task-badge badge-idle" id="taskStatusBadge">待命中</span>
+            </div>
+            <div id="taskSummary" class="task-summary">还没有任务。点“同步探险状态”开始第一次只读巡检。</div>
+            <div class="progress-track" id="taskProgressTrack"><div class="progress-fill" id="taskProgressBar"></div></div>
+            <div class="progress-label"><span id="taskStep">等待任务</span><span id="taskPercent">0%</span></div>
+            <div class="event-log" id="eventLog"></div>
+            <button class="btn btn-danger-ghost btn-wide" id="btnCancel" type="button" hidden>请求停止</button>
+            <div class="recent-tasks" id="recentTasks"></div>
+          </section>
+        </aside>
+      </div>
+
+      <section class="signin-view" id="signinView" hidden aria-label="每日签到">
+        <div class="signin-hero glass">
+          <div>
+            <div class="cf-eyebrow"><span>FEATURE 02</span><i></i> DAILY CHECK-IN · ADAPTIVE VISION</div>
+            <h1>每日签到<span class="cf-title-mark">.</span></h1>
+            <p class="cf-lede">不是写死第几天、哪一行。实时定位左上角入口，用<strong>高亮框与绿勾的形状/颜色</strong>判断状态；奖励换了、格子挪了、交互不同，仍按当前画面决定下一步。</p>
+          </div>
+          <div class="signin-seal"><svg class="icon"><use href="#i-calendar"/></svg><span id="signinDateSeal">今日</span></div>
+        </div>
+        <div class="signin-layout">
+          <section class="signin-card glass" aria-labelledby="signinTitle">
+            <div class="signin-card-head">
+              <div class="panel-kicker"><span>ONE TAP PER DAY</span></div>
+              <span class="signin-state" id="signinState">读取状态中…</span>
+            </div>
+            <div class="signin-main-row">
+              <div class="signin-mark"><svg class="icon"><use href="#i-calendar"/></svg></div>
+              <div class="signin-copy">
+                <h2 id="signinTitle">今日签到尚未执行</h2>
+                <p id="signinHint">今天只做了只读主页巡检，不会在首次接入时擅自消耗你的签到机会。</p>
+              </div>
+              <button class="signin-btn" id="btnSignin" type="button"><svg class="icon"><use href="#i-calendar"/></svg><span id="btnSigninText">执行每日签到</span></button>
+            </div>
+            <div class="signin-guards">
+              <div><b>入口实时定位</b><span>模板分 + 红色提醒辅助，不用固定点击坐标。</span></div>
+              <div><b>位置无关识别</b><span>找绿色高亮框的连通域与框内绿勾，不数奖励格子。</span></div>
+              <div><b>未知即停手</b><span>只点入口、今日框、通用暖金关闭X；不猜领取/充值/广告按钮。</span></div>
+              <div><b>同日幂等</b><span>已签绿勾、红点消失或已发出动作，同一天绝不重复点。</span></div>
+            </div>
+          </section>
+          <section class="signin-history glass" aria-labelledby="signinHistoryTitle">
+            <div class="signin-card-head"><div class="panel-kicker"><span>CHECK-IN LEDGER</span></div><h2 id="signinHistoryTitle">签到账本</h2></div>
+            <div id="signinHistoryList" class="signin-history-list"><p class="signin-empty">还没有签到运行记录。实机领取验证暂定明天，今天保留机会。</p></div>
+          </section>
+        </div>
+      </section>
+
+      <footer class="page-footer" data-adventure-only hidden>
+        <span>花园事务台 <i>·</i> 本地单机自动化控制台</span>
+        <span>观察 → 计划 → 白名单动作 → 复核 → 落库</span>
+      </footer>
+    </main>
+  </div>
+
+  <div id="toastRoot" class="toast-root" aria-live="assertive"></div>
+  <noscript><div class="noscript">这个本地控制台需要启用 JavaScript。</div></noscript>
+  <script src="/web/app.js" defer></script>
+</body>
+</html>

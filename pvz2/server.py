@@ -1,0 +1,226 @@
+"""本地控制台 HTTP 服务（只用 Python 标准库，无额外 Web 依赖）。
+
+启动：
+    python -m pvz2.server --port 8765
+浏览器打开 http://127.0.0.1:8765/
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import mimetypes
+import os
+import re
+import sys
+import traceback
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import unquote, urlparse
+
+from .app import AppService, ROOT
+
+WEB_ROOT = Path(ROOT) / "web"
+ASSET_ROOT = Path(ROOT) / "assets"
+ALLOWED_STATIC = (WEB_ROOT, ASSET_ROOT)
+
+
+class ApiError(Exception):
+    def __init__(self, status: int, message: str):
+        super().__init__(message)
+        self.status = status
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "PvZ2LocalConsole/1.0"
+
+    @property
+    def service(self) -> AppService:
+        return self.server.service  # type: ignore[attr-defined]
+
+    def log_message(self, fmt, *args):
+        # 不把每个静态轮询都打到终端；错误由应用自身记录。
+        if os.environ.get("PVZ_WEB_ACCESS_LOG"):
+            sys.stderr.write("[http] " + (fmt % args) + "\n")
+
+    def _send(self, status: int, data: bytes, content_type: str, extra: dict | None = None):
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        for k, v in (extra or {}).items():
+            self.send_header(k, v)
+        self.end_headers()
+        try:
+            self.wfile.write(data)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
+    def _json(self, status: int, obj):
+        data = json.dumps(obj, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        self._send(status, data, "application/json; charset=utf-8")
+
+    def _body(self):
+        try:
+            length = int(self.headers.get("Content-Length", "0") or 0)
+        except ValueError:
+            raise ApiError(400, "无效的 Content-Length")
+        if length > 1_000_000:
+            raise ApiError(413, "请求体过大")
+        if length == 0:
+            return {}
+        raw = self.rfile.read(length)
+        try:
+            obj = json.loads(raw.decode("utf-8"))
+        except Exception:
+            raise ApiError(400, "请求体必须是 JSON")
+        if not isinstance(obj, dict):
+            raise ApiError(400, "请求体必须是 JSON 对象")
+        return obj
+
+    def _static(self, path: str, head_only: bool = False):
+        rel = unquote(path).lstrip("/")
+        if rel == "":
+            candidate = WEB_ROOT / "index.html"
+        elif rel.startswith("assets/"):
+            candidate = Path(ROOT) / rel
+        elif rel.startswith("web/"):
+            candidate = Path(ROOT) / rel
+        else:
+            raise ApiError(404, "Not found")
+        try:
+            resolved = candidate.resolve(strict=True)
+        except FileNotFoundError:
+            raise ApiError(404, "Not found")
+        if not any(resolved.is_relative_to(base.resolve()) for base in ALLOWED_STATIC):
+            raise ApiError(403, "Forbidden")
+        if not resolved.is_file():
+            raise ApiError(404, "Not found")
+        ctype = mimetypes.guess_type(str(resolved))[0] or "application/octet-stream"
+        if resolved.suffix.lower() in (".html", ".htm"):
+            ctype = "text/html; charset=utf-8"
+        elif resolved.suffix.lower() in (".js", ".mjs"):
+            ctype = "text/javascript; charset=utf-8"
+        elif resolved.suffix.lower() == ".css":
+            ctype = "text/css; charset=utf-8"
+        elif resolved.suffix.lower() == ".svg":
+            ctype = "image/svg+xml"
+        data = resolved.read_bytes()
+        self._send(200, b"" if head_only else data, ctype)
+
+    def do_GET(self):
+        try:
+            path = urlparse(self.path).path
+            if path == "/api/health":
+                self._json(200, {"ok": True, "time": self.service.overview()["generated_at"], "service": "pvz2-local-console"})
+            elif path == "/api/overview":
+                self._json(200, self.service.overview())
+            elif path == "/api/catalog":
+                self._json(200, {"ok": True, "catalog": self.service.store.catalog})
+            elif m := re.fullmatch(r"/api/tasks/([a-f0-9]+)", path):
+                task = self.service.store.get_task(m.group(1), with_events=True)
+                if task is None:
+                    raise ApiError(404, "任务不存在")
+                self._json(200, {"ok": True, "task": task})
+            elif path.startswith("/api/"):
+                raise ApiError(404, "接口不存在")
+            else:
+                self._static(path)
+        except ApiError as exc:
+            self._json(exc.status, {"ok": False, "error": str(exc)})
+        except Exception as exc:
+            traceback.print_exc()
+            self._json(500, {"ok": False, "error": f"服务内部错误：{exc}"})
+
+    def do_HEAD(self):
+        try:
+            self._static(urlparse(self.path).path, head_only=True)
+        except ApiError as exc:
+            self._json(exc.status, {"ok": False, "error": str(exc)})
+
+    def do_POST(self):
+        try:
+            path = urlparse(self.path).path
+            body = self._body()
+            if path == "/api/adventures/refresh":
+                task = self.service.submit("adventure", "scan", {})
+                self._json(202, {"ok": True, "task": task})
+            elif path == "/api/adventures/claim":
+                task = self.service.submit("adventure", "claim", {})
+                self._json(202, {"ok": True, "task": task})
+            elif path == "/api/signin/run":
+                task = self.service.submit("signin", "run", {})
+                self._json(202, {"ok": True, "task": task})
+            elif path == "/api/coinfarm/run":
+                cfg = self.service.config.get("coinfarm", {})
+                rounds = body.get("rounds", cfg.get("rounds_default", 0))
+                if isinstance(rounds, bool) or not isinstance(rounds, int) or rounds < 0 or rounds > int(cfg.get("rounds_max", 30)):
+                    raise ApiError(400, f"rounds 必须是 0（连续直到手动停）或 1..{cfg.get('rounds_max', 30)}")
+                task = self.service.submit("coinfarm", "run", {"rounds": rounds})
+                self._json(202, {"ok": True, "task": task})
+            elif path == "/api/adventures/run":
+                ids = body.get("item_ids")
+                checked, err = self.service.validate_explore_ids(ids)
+                if err:
+                    raise ApiError(409, err)
+                task = self.service.submit("adventure", "explore", {"item_ids": checked})
+                self._json(202, {"ok": True, "task": task})
+            elif path == "/api/system/open-game":
+                task = self.service.submit("game", "open_game", {})
+                self._json(202, {"ok": True, "task": task})
+            elif m := re.fullmatch(r"/api/tasks/([a-f0-9]+)/cancel", path):
+                res = self.service.store.cancel_task(m.group(1))
+                if not res.get("ok"):
+                    raise ApiError(409, res.get("error", "不能取消"))
+                self.service.worker.wake()
+                self._json(200, res)
+            else:
+                raise ApiError(404, "接口不存在")
+        except ApiError as exc:
+            self._json(exc.status, {"ok": False, "error": str(exc)})
+        except ValueError as exc:
+            self._json(400, {"ok": False, "error": str(exc)})
+        except Exception as exc:
+            traceback.print_exc()
+            self._json(500, {"ok": False, "error": f"服务内部错误：{exc}"})
+
+
+class LocalServer(ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+
+
+def create_server(host="127.0.0.1", port=8765, db_path=None, start_worker=True, logger=print) -> tuple[LocalServer, AppService]:
+    service = AppService(db_path=db_path, start_worker=start_worker, logger=logger)
+    httpd = LocalServer((host, int(port)), Handler)
+    httpd.service = service  # type: ignore[attr-defined]
+    return httpd, service
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="植物大战僵尸2 本地自动化控制台")
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--db", default=None, help="SQLite 路径（默认 data/pvz2.db）")
+    parser.add_argument("--no-worker", action="store_true", help="只启动只读 API，不执行设备任务")
+    args = parser.parse_args(argv)
+    try:
+        sys.stdout.reconfigure(encoding="utf-8")
+    except Exception:
+        pass
+    httpd, service = create_server(args.host, args.port, args.db, start_worker=not args.no_worker)
+    print(f"PVZ2 本地控制台：http://{args.host}:{args.port}/", flush=True)
+    print("Ctrl+C 停止。任务只在本机串行执行。", flush=True)
+    try:
+        httpd.serve_forever(poll_interval=0.25)
+    except KeyboardInterrupt:
+        print("\n正在停止 ...", flush=True)
+    finally:
+        httpd.server_close()
+        service.close()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

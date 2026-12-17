@@ -1,0 +1,173 @@
+{
+  "adb": {
+    "path": "D:\\Games\\mumu模拟器\\MuMuPlayer\\nx_main\\adb.exe",
+    "serial": "127.0.0.1:16384"
+  },
+  "mumu": {
+    "manager": "D:\\Games\\mumu模拟器\\MuMuPlayer\\nx_main\\MuMuManager.exe",
+    "index": 0,
+    "adb_port": 16384,
+    "manager_timeout_seconds": 7,
+    "launch_probe_timeout_seconds": 90,
+    "launch_failure_grace_seconds": 3
+  },
+  "game": {
+    "package": "com.popcap.pvz2cthdbk",
+    "activity": "com.talkweb.twOfflineSdk.activity.PermisionActivity"
+  },
+  "screen": {
+    "width": 1920,
+    "height": 1080
+  },
+  "timing": {
+    "poll": 1.0,
+    "quiet_seconds": 18,
+    "deadline": 240,
+    "boot_timeout": 180,
+    "action_wait": 2.0
+  },
+  "popup_guard": {
+    "max_dismissals": 20,
+    "max_same_attempts": 2,
+    "same_frame_delta": 1.5,
+    "unknown_grace_seconds": 40,
+    "home_min_mean": 75,
+    "orientation_grace_seconds": 12
+  },
+  "open_game": {
+    "poll_seconds": 0.3,
+    "quiet_seconds": 8.0,
+    "action_settle_seconds": 0.35,
+    "action_retry_seconds": 4.0,
+    "popup_settle_seconds": 0.8,
+    "orientation_poll_seconds": 0.25
+  },
+  "coords": {
+    "login_official": [843, 901],
+    "start_game": [963, 862],
+    "popup_close": [1628, 91],
+    "adcard_checkbox": [1688, 966],
+    "home_signin": [300, 150],
+    "home_daily": [1073, 983],
+    "home_arena": [1293, 1012],
+    "cy_close": [1621, 112],
+    "friend_close": [1568, 136],
+    "adv_close": [1620, 137],
+    "adv_go_xy": [948, 987],
+    "empty_spot": [120, 300],
+    "panel_closes": [[1628, 91], [1568, 136], [1620, 137]]
+  },
+  "thresholds": {
+    "match": 0.75
+  },
+  "adventure": {
+    "max_squads": 4,
+    "whitelist": [
+      "宇宙豌豆",
+      "向日葵",
+      "卷心菜投手",
+      "双向豌豆射手",
+      "闪电芦苇",
+      "鳄梨"
+    ]
+  },
+  "courtyard": {
+    "dwell_seconds": 5,
+    "exit_tries": 3
+  },
+  "coinfarm": {
+    "rounds_default": 0,
+    "rounds_max": 500,
+    "galaxy_order": ["神秘埃及","海盗港湾","狂野西部","功夫世界","未来世界","黑暗时代","巨浪沙滩","冰河世界","天空之城","失落之城","摇滚年代","恐龙危机","摩登世界","蒸汽时代","复兴时代","平安时代","海底世界","月球基地"],
+    "galaxy_target_index": 3,
+    "galaxy_step_timeout_seconds": 4.0,
+    "setup_timeout_seconds": 18,
+    "prompt_timeout_seconds": 25,
+    "chooser_timeout_seconds": 20,
+    "pause_timeout_seconds": 5,
+    "start_delay_seconds": 1.45,
+    "ready_settle_seconds": 4.3,
+    "trigger_verify_seconds": 0.35,
+    "sweep_settle_seconds": 0.18,
+    "stable_samples": 2,
+    "max_collect_cycles": 10,
+    "tap_gap_seconds": 0.018,
+    "round_timeout_seconds": 60.0,
+    "plant_target": 10,
+    "plant_min_verified": 8,
+    "plant_sun_cost": 65,
+    "plant_confirm_timeout_seconds": 3.0,
+    "plant_max_attempts_per_cell": 5,
+    "plant_card_select_timeout_seconds": 1.2,
+    "plant_card_settle_seconds": 0.08,
+    "plant_poll_seconds": 0.06,
+    "plant_phase_max_seconds": 26.0,
+    "plant_visual_min_pixels": 1600,
+    "golden_visual_min_pixels": 1400,
+    "burst_expected_plants": 15,
+    "round_yield_cap": 5000,
+    "trigger_max_attempts": 4,
+    "trigger_retry_gap_seconds": 0.05,
+    "trigger_catalyst_delay_seconds": 0.025,
+    "max_golden_trigger_retries": 8,
+    "continue_settle_seconds": 0.6,
+    "chooser_stable_samples": 2,
+    "seed_selection": {
+      "clear_button": [80, 1010],
+      "scroll_forward": [650, 860, 650, 700, 800],
+      "scroll_reverse": [650, 700, 650, 860, 800],
+      "scroll_settle_seconds": 0.72,
+      "max_scan_steps": 24,
+      "max_top_rewinds": 32,
+      "top_stable_diff": 1.2,
+      "match": {"original": 0.86, "imitater": 0.82, "radish": 0.88},
+      "fill_points": [[290,670],[480,670],[655,670],[835,670],[1010,670]]
+    },
+    "cards": {"imitater": [95, 290]},
+    "cells": [[705,235],[844,235],[982,235],[705,395],[844,395],[982,395],[705,555],[844,555],[982,555],[705,715],[844,715],[982,715],[705,875],[844,875],[982,875]],
+    "sweep": {"x_left": 215, "x_right": 1340, "y_start": 110, "y_end": 955, "y_step": 45, "duration_ms": 160},
+    "ui": {
+      "start_level": [960, 825], "continue": [955, 741], "start_setup": [1743, 1003],
+      "start_wave": [1660, 155], "pause": [1855, 68], "restart": [960, 965],
+      "return_map": [590, 970], "confirm_exit": [1171, 745],
+      "galaxy": [1838, 1002], "galaxy_kungfu": [960, 560],
+      "world_enter": [960, 940], "galaxy_swipe": [1370, 650, 1010, 650, 900],
+      "map_pan": [1500, 650, 550, 650, 1100]
+    }
+  },
+  "safety": {
+    "blocklist": [
+      {"name": "探险【立即完成】(疑似花钻石)", "rect": [1150, 620, 1300, 960], "when": "adv_anchor"},
+      {"name": "探险【中止】(会取消探险)", "rect": [1380, 620, 1520, 960], "when": "adv_anchor"},
+      {"name": "探险剩余次数绿色+", "rect": [895, 240, 975, 900], "when": "adv_anchor", "unless": "adv_finish_btn"}
+    ]
+  },
+  "templates": {
+    "popup_x":        {"file": "popup_x.png",        "roi": [1540, 30, 1710, 160]},
+    "adcard_title":   {"file": "adcard_title.png",   "roi": [760, 20, 1140, 110]},
+    "login_btn":      {"file": "login_btn.png",      "roi": [650, 840, 1030, 960]},
+    "start_btn":      {"file": "start_btn.png",      "roi": [770, 800, 1150, 930]},
+    "home_signin":    {"file": "home_signin.png",    "roi": [220, 80, 400, 240]},
+    "chk_off":        {"file": "chk_off.png",        "roi": [1600, 900, 1760, 1040]},
+    "chk_on":         {"file": "chk_on.png",         "roi": [1600, 900, 1760, 1040]},
+    "signin_anchor":  {"file": "signin_anchor.png",  "roi": [1120, 870, 1460, 995]},
+    "daily_anchor":   {"file": "daily_anchor.png",   "roi": [800, 500, 1140, 750]},
+    "daily_friend":   {"file": "daily_friend.png",   "roi": [780, 690, 1140, 930]},
+    "friend_anchor":  {"file": "friend_anchor.png",  "roi": [640, 60, 1260, 220]},
+    "friend_like_btn": {"file": "friend_like_btn.png", "roi": [1100, 930, 1540, 1070]},
+    "adv_anchor":     {"file": "adv_anchor.png",     "roi": [640, 20, 1290, 140]},
+    "adv_start":      {"file": "adv_start.png",      "roi": [1300, 220, 1560, 990]},
+    "adv_stop":       {"file": "adv_stop.png",       "roi": [1340, 220, 1560, 990]},
+    "adv_done":       {"file": "adv_done.png",       "roi": [780, 220, 1320, 990]},
+    "adv_finish_btn": {"file": "adv_finish_btn.png", "roi": [700, 840, 1250, 1010]},
+    "adv_locked":     {"file": "adv_locked.png",     "roi": [600, 240, 1400, 900]},
+    "adv_empty":      {"file": "adv_empty.png",      "roi": [700, 240, 1250, 900]},
+    "adv_auto":       {"file": "adv_auto.png",       "roi": [260, 870, 640, 1020]},
+    "adv_go":         {"file": "adv_go.png",         "roi": [700, 910, 1220, 1060]},
+    "adv_close_x":    {"file": "adv_close_x.png",    "roi": [1500, 60, 1720, 220]},
+    "friend_close_x": {"file": "friend_close_x.png", "roi": [1450, 60, 1700, 230]},
+    "arena_anchor":   {"file": "arena_anchor.png",   "roi": [940, 540, 1260, 720]},
+    "arena_courtyard": {"file": "arena_courtyard.png", "roi": [1030, 800, 1290, 910]},
+    "cy_anchor":      {"file": "cy_anchor.png",      "roi": [780, 30, 1320, 230]}
+  }
+}

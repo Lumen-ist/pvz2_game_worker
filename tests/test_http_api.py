@@ -1,0 +1,181 @@
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import tempfile
+import threading
+import unittest
+import urllib.error
+import urllib.request
+import uuid
+
+from PIL import Image
+
+from pvz2.server import create_server
+
+
+class HttpApiTest(unittest.TestCase):
+    def setUp(self):
+        tmp_root = os.path.join(os.path.dirname(__file__), ".tmp")
+        os.makedirs(tmp_root, exist_ok=True)
+        self.run_dir = os.path.join(tmp_root, "api-" + uuid.uuid4().hex)
+        os.makedirs(self.run_dir, exist_ok=True)
+        self.addCleanup(lambda: shutil.rmtree(self.run_dir, ignore_errors=True))
+        self.httpd, self.service = create_server(
+            "127.0.0.1", 0, os.path.join(self.run_dir, "api.db"), start_worker=False, logger=lambda m: None
+        )
+        self.base = f"http://127.0.0.1:{self.httpd.server_address[1]}"
+        self.thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)
+        self.thread.start()
+
+    def tearDown(self):
+        self.httpd.shutdown()
+        self.httpd.server_close()
+        self.service.close()
+        self.thread.join(timeout=2)
+
+    def request(self, path, method="GET", body=None):
+        data = None if body is None else json.dumps(body).encode()
+        req = urllib.request.Request(self.base + path, data=data, method=method,
+                                     headers={"Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=5) as r:
+                return r.status, r.headers, r.read()
+        except urllib.error.HTTPError as e:
+            return e.code, e.headers, e.read()
+
+    def test_get_overview_html_js_css_icon(self):
+        status, headers, raw = self.request("/api/overview")
+        self.assertEqual(status, 200)
+        ov = json.loads(raw)
+        self.assertEqual(ov["adventure"]["summary"]["total"], 40)
+        self.assertEqual(ov["adventure"]["summary"]["worlds"], 18)
+        self.assertEqual(ov["adventure"]["summary"]["icons"], 40)
+        self.assertEqual(ov["adventure"]["idle_squads"], 4)
+        self.assertEqual({f["id"] for f in ov["features"]}, {"adventure", "game", "signin", "friend_like", "coinfarm"})
+        self.assertEqual(next(f for f in ov["features"] if f["id"] == "adventure")["status"], "ready")
+        cf = next(f for f in ov["features"] if f["id"] == "coinfarm")
+        self.assertEqual((cf["name"], cf["status"], cf["icon"]), ("金币工坊", "ready", "coins"))
+        self.assertEqual(cf["actions"][0]["id"], "run")
+        self.assertEqual(ov["coinfarm"]["defaults"]["plants_per_round"], 15)
+        self.assertEqual(ov["coinfarm"]["defaults"]["rounds_max"], 500)
+        self.assertIsNone(ov["coinfarm"]["latest_run"])
+        adv = next(f for f in ov["features"] if f["id"] == "adventure")
+        self.assertIn("claim", [a["id"] for a in adv["actions"]])
+        self.assertFalse(ov["adventure"]["reward_claim"]["fallback_required"])
+        self.assertEqual(ov["adventure"]["reward_claim"]["due_count"], 0)
+        self.assertEqual(ov["adventure"]["summary"]["available"], 40)
+        self.assertIsNone(ov["signin"]["latest_run"])
+        self.assertFalse(ov["signin"]["today_done"])
+        signin = next(f for f in ov["features"] if f["id"] == "signin")
+        self.assertEqual((signin["status"], [a["id"] for a in signin["actions"]]), ("ready", ["run"]))
+        # 新版轮数档位：10 / 20 / 50 / 自定义1–500 / 连续刷。
+        html = self.request("/")[2].decode("utf-8")
+        for token in ('data-rounds="10"', 'data-rounds="20"', 'data-rounds="50"', 'id="cfCustomRounds"',
+                      'min="1" max="500"', 'data-rounds="0"', "连续刷"):
+            self.assertIn(token, html)
+        for removed in ('data-rounds="1"', 'data-rounds="3"', 'data-rounds="5"'):
+            self.assertNotIn(removed, html)
+        for token in ('id="btnClaim"', "一键领取已完成", "不看广告"):
+            self.assertIn(token, html)
+        for token in ('id="signinView"', 'id="btnSignin"', 'data-view="signin"'):
+            self.assertIn(token, html)
+        # 2026-12-17 简洁版金币页：旧资料移除、顶部数据纠正、历史新增真实总用时列。
+        for token in ("×15", "三列同步变身株", "+4,500–5,000", "实测单轮金币 · 5,000封顶", "<th>总用时</th>"):
+            self.assertIn(token, html)
+        for removed in ("×10", "灰色变身株", "+1,500~5,000", "一条实机验证过的闭环", 'id="cfSteps"',
+                        "cf-flow glass", "cf-safety glass", "只做验证过的动作", "side-architecture", "自动化管线"):
+            self.assertNotIn(removed, html)
+        app_js = self.request("/web/app.js")[2].decode("utf-8")
+        self.assertIn("function formatElapsed", app_js)
+        self.assertIn('class="cf-duration"', app_js)
+        self.assertNotIn("cfSteps", app_js)
+        # 启动/接管游戏必须有持续可见的界面反馈，不能只靠瞬时toast且被旧金币任务视图遮住。
+        for token in ("renderOpenGameTask", "实况 · 启动接管", "接管中…", "接管完成",
+                      "btnOpenGame.classList.toggle(\"is-busy\"", "可以开始后续任务"):
+            self.assertIn(token, app_js)
+        css = self.request("/web/styles.css")[2].decode("utf-8")
+        self.assertIn(".btn.is-busy", css)
+        self.assertIn("@keyframes uiSpin", css)
+        for path, needle in (("/", "花园事务台"), ("/web/app.js", "STATUS"), ("/web/styles.css", "--jade")):
+            st, hd, data = self.request(path)
+            self.assertEqual(st, 200)
+            self.assertIn(needle, data.decode("utf-8"))
+        st, hd, data = self.request("/assets/plants/adv-001.png")
+        self.assertEqual((st, hd.get_content_type()), (200, "image/png"))
+        self.assertEqual(data[:8], b"\x89PNG\r\n\x1a\n")
+
+    def test_refresh_enqueues_task_and_can_cancel(self):
+        st, _, raw = self.request("/api/adventures/refresh", "POST", {})
+        self.assertEqual(st, 202)
+        task = json.loads(raw)["task"]
+        self.assertEqual((task["feature"], task["action"], task["status"]), ("adventure", "scan", "queued"))
+        ov = json.loads(self.request("/api/overview")[2])
+        self.assertEqual(ov["active_task"]["id"], task["id"])
+        st, _, raw = self.request(f"/api/tasks/{task['id']}/cancel", "POST", {})
+        self.assertEqual(st, 200)
+        self.assertEqual(json.loads(raw)["status"], "cancelled")
+        detail = json.loads(self.request(f"/api/tasks/{task['id']}")[2])["task"]
+        self.assertEqual(detail["status"], "cancelled")
+        self.assertTrue(any("已取消" in e["message"] for e in detail["events"]))
+        # 终态不能再次取消
+        self.assertEqual(self.request(f"/api/tasks/{task['id']}/cancel", "POST", {})[0], 409)
+
+    def test_explore_validation_and_queue(self):
+        # 已解锁位置现在可排队；使用隔离临时库注入今日耗尽/未解锁，继续覆盖安全校验。
+        with self.service.store._conn() as c:
+            c.execute("UPDATE adventure_states SET status='exhausted',remaining_attempts=0 WHERE item_id='adv-009'")
+            c.execute("UPDATE adventure_states SET status='locked',remaining_attempts=0 WHERE item_id='adv-021'")
+        for ids in (["adv-009"], ["adv-021"], ["adv-999"], [], ["adv-001", "adv-001"], ["adv-001", "adv-002", "adv-003", "adv-004", "adv-005"]):
+            st, _, raw = self.request("/api/adventures/run", "POST", {"item_ids": ids})
+            self.assertEqual(st, 409, (ids, raw))
+            self.assertFalse(json.loads(raw)["ok"])
+        st, _, raw = self.request("/api/adventures/run", "POST", {"item_ids": ["adv-001"]})
+        self.assertEqual(st, 202)
+        task = json.loads(raw)["task"]
+        self.assertEqual(task["payload"], {"item_ids": ["adv-001"]})
+        # 没有 worker 时只排队，不触碰真实设备；取消清场。
+        self.request(f"/api/tasks/{task['id']}/cancel", "POST", {})
+
+    def test_signin_enqueues_only_and_overview_exposes_state(self):
+        st, _, raw = self.request("/api/signin/run", "POST", {})
+        self.assertEqual(st, 202, raw)
+        task = json.loads(raw)["task"]
+        self.assertEqual((task["feature"], task["action"], task["payload"]), ("signin", "run", {}))
+        ov = json.loads(self.request("/api/overview")[2])
+        self.assertEqual(ov["active_task"]["id"], task["id"])
+        self.assertIn("signin", ov)
+        st, _, raw = self.request(f"/api/tasks/{task['id']}/cancel", "POST", {})
+        self.assertEqual(st, 200)
+        # 无worker不执行，只验证路由、队列与前端/overview字段。
+
+    def test_coinfarm_validation_and_queue(self):
+        for bad in (-1, 501, 1.5, "2", True):
+            st, _, raw = self.request("/api/coinfarm/run", "POST", {"rounds": bad})
+            self.assertEqual(st, 400, (bad, raw))
+            self.assertFalse(json.loads(raw)["ok"])
+        for good in (0, 10, 20, 50, 1, 500):
+            st, _, raw = self.request("/api/coinfarm/run", "POST", {"rounds": good})
+            self.assertEqual(st, 202, raw)
+            task = json.loads(raw)["task"]
+            self.assertEqual((task["feature"], task["action"], task["payload"]), ("coinfarm", "run", {"rounds": good}))
+            self.request(f"/api/tasks/{task['id']}/cancel", "POST", {})
+        # 没有启动 worker 的测试绝不会触碰真实设备。
+
+    def test_claim_rewards_enqueues_only(self):
+        st, _, raw = self.request("/api/adventures/claim", "POST", {})
+        self.assertEqual(st, 202, raw)
+        task = json.loads(raw)["task"]
+        self.assertEqual((task["feature"], task["action"], task["payload"]), ("adventure", "claim", {}))
+        st, _, raw = self.request(f"/api/tasks/{task['id']}/cancel", "POST", {})
+        self.assertEqual(st, 200)
+        # 临时库无真实设备可触碰，且 start_worker=False，仅验证入队协议。
+
+    def test_unknown_route_and_traversal(self):
+        self.assertEqual(self.request("/api/nope")[0], 404)
+        self.assertEqual(self.request("/assets/../config.json")[0], 403)
+
+
+if __name__ == "__main__":
+    unittest.main()
