@@ -14,6 +14,7 @@ import time
 from .adb import Adb, AdbError
 from .errors import StepError
 from .vision import Matcher, png_bytes_to_rgb, raw_screencap_to_rgb, rgb_to_gray
+from .winconsole import hidden_creationflags
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -51,7 +52,8 @@ class Context:
         manager = self.cfg["mumu"]["manager"]
         try:
             return subprocess.run(
-                [manager, *args], cwd=os.path.dirname(manager), capture_output=True, timeout=timeout
+                [manager, *args], cwd=os.path.dirname(manager), capture_output=True, timeout=timeout,
+                creationflags=hidden_creationflags(),
             )
         except subprocess.TimeoutExpired:
             self._mumu_cli_error = f"MuMuManager {args[0]} 超过 {timeout:g}s 未返回"

@@ -6,6 +6,8 @@ import re
 import subprocess
 import time
 
+from .winconsole import hidden_creationflags
+
 
 class AdbError(RuntimeError):
     pass
@@ -30,10 +32,12 @@ class Adb:
             self._cmd(args),
             capture_output=True,
             timeout=timeout or self.default_timeout,
+            creationflags=hidden_creationflags(),
         )
 
     def start_server(self):
-        subprocess.run([self.adb_path, "start-server"], capture_output=True, timeout=60)
+        subprocess.run([self.adb_path, "start-server"], capture_output=True, timeout=60,
+                       creationflags=hidden_creationflags())
 
     def connect(self, addr: str) -> str:
         out = self.run(["connect", addr], timeout=30)

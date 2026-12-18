@@ -6,6 +6,8 @@ import os
 import subprocess
 import time
 
+from .winconsole import hidden_creationflags
+
 
 def stop_game(ctx) -> dict:
     """在ADB仍在线时正常 force-stop 游戏；失败仅报告，不影响已落库奖励。"""
@@ -26,7 +28,8 @@ def shutdown_mumu(cfg: dict, *, log=print, timeout: float = 30.0, runner=subproc
         return {"ok": False, "error": f"MuMuManager不存在：{manager}"}
     cmd = [manager, "control", "-v", str(index), "shutdown"]
     try:
-        out = runner(cmd, cwd=os.path.dirname(manager), capture_output=True, timeout=timeout)
+        out = runner(cmd, cwd=os.path.dirname(manager), capture_output=True, timeout=timeout,
+                     creationflags=hidden_creationflags())
     except Exception as exc:
         return {"ok": False, "error": str(exc), "command": cmd}
     stdout = (out.stdout or b"").decode("utf-8", "replace").strip()
