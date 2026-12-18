@@ -88,10 +88,11 @@ const plannerDom = {
   fallback: $("#plannerFallback"), add: $("#plannerAdd"), recommend: $("#plannerRecommend"),
   autoShutdown: $("#plannerAutoShutdown"), preempt: $("#plannerPreempt"), resume: $("#plannerResume"),
   allowFallback: $("#plannerAllowFallback"), power: $("#plannerPower"), next: $("#plannerNext"),
+  dataNote: $("#plannerDataNote"),
   steps: $("#plannerSteps"), runs: $("#plannerRuns"), scheduler: $("#plannerScheduler"),
   start: $("#plannerStart"), pause: $("#plannerPause"), resumePlan: $("#plannerResumePlan"), cancel: $("#plannerCancel"),
 };
-let plannerItemsBuilt = false;
+let plannerItemsSignature = "";
 const signinDom = {
   view: $("#signinView"), state: $("#signinState"), title: $("#signinTitle"), hint: $("#signinHint"),
   button: $("#btnSignin"), buttonText: $("#btnSigninText"), history: $("#signinHistoryList"), date: $("#signinDateSeal"),
@@ -849,15 +850,43 @@ function plannerSettings() {
   };
 }
 
+function plannerOptionsSignature(items) {
+  return (items || []).map((it) => [it.id, it.name, it.duration, it.status, it.remaining_attempts ?? "", it.observed_at || ""].join(":")).join("|");
+}
+
+function plannerOptionLabel(it) {
+  if (it.status === "available") return `可开始 · 余${it.remaining_attempts ?? "?"}次`;
+  const status = { exploring: "探险中", completed: "待领取", exhausted: "今日次数耗尽", locked: "未解锁", unknown: "待确认" }[it.status] || it.status;
+  return it.remaining_attempts == null ? status : `${status} · 余${it.remaining_attempts}次`;
+}
+
+function plannerOptionsHtml(items) {
+  return (items || []).slice().sort((a, b) => a.ordinal - b.ordinal)
+    .map((it) => `<option value="${esc(it.id)}">#${pad2(it.ordinal)} ${esc(it.name)} · ${esc(it.duration)} · ${esc(plannerOptionLabel(it))}</option>`).join("");
+}
+
 function renderPlanner() {
   if (!overview || !plannerDom.status) return;
   const info = overview.adventure_planning || {};
   const plan = info.plan;
   const adv = overview.adventure || {};
-  if (!plannerItemsBuilt) {
-    plannerDom.item.innerHTML = (adv.items || []).slice().sort((a, b) => a.ordinal - b.ordinal)
-      .map((it) => `<option value="${esc(it.id)}">#${pad2(it.ordinal)} ${esc(it.name)} · ${esc(it.duration)} · ${it.status === "available" ? "余" + (it.remaining_attempts ?? "?") + "次" : esc((STATUS[it.status] || {}).label || it.status)}</option>`).join("");
-    plannerItemsBuilt = true;
+  // 不能只在首次渲染时构建下拉：页面开着时完成一次只读扫描/领取，卡片状态会变，
+  // 规划器必须跟着最新 adventure.items 重建；签名变化才重建，避免打断正在展开的选择。
+  const plannerItems = (adv.items || []).slice().sort((a, b) => a.ordinal - b.ordinal);
+  const nextItemsSignature = plannerOptionsSignature(plannerItems);
+  if (nextItemsSignature !== plannerItemsSignature || plannerDom.item.options.length !== plannerItems.length) {
+    const previous = plannerDom.item.value;
+    plannerDom.item.innerHTML = plannerOptionsHtml(plannerItems);
+    if (previous && plannerItems.some((it) => it.id === previous)) plannerDom.item.value = previous;
+    else {
+      const firstAvailable = plannerItems.find((it) => it.status === "available");
+      if (firstAvailable) plannerDom.item.value = firstAvailable.id;
+    }
+    plannerItemsSignature = nextItemsSignature;
+  }
+  if (plannerDom.dataNote) {
+    const sync = adv.last_sync || {};
+    plannerDom.dataNote.textContent = sync.at ? `规划列表已同步探险状态 · ${formatTime(sync.at, true)}` : "规划列表等待首次探险状态同步";
   }
   const labels = { planning: ["待启动", "is-idle"], active: ["运行中", "is-active"], paused: ["已暂停派发", "is-warn"],
     needs_attention: ["需处理", "is-warn"], completed: ["已完成", "is-good"], cancelled: ["已取消", "is-idle"] };

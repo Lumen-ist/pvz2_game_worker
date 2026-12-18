@@ -844,6 +844,7 @@ button.nav-item { font: inherit; }
 .planner-options label { display:inline-flex; align-items:center; gap:5px; font-size:10.5px; color:#93ae9f; cursor:pointer; }
 .planner-options input { accent-color:#6edeb8; }
 .planner-power { margin-left:auto; color:#759385; font-size:10px; }
+.planner-data { color:#86aa98; font-size:10px; }
 .planner-next { margin-top:11px; padding:8px 11px; font:550 11px/1.6 var(--num),var(--font); color:#b9d4c4; border-left:2px solid rgba(108,222,186,.45); background:rgba(80,180,152,.055); border-radius:0 8px 8px 0; }
 .planner-list-wrap,.planner-runs { margin-top:13px; }
 .planner-subhead { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; }

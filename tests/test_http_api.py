@@ -104,9 +104,11 @@ class HttpApiTest(unittest.TestCase):
                       "btnOpenGame.classList.toggle(\"is-busy\"", "可以开始后续任务"):
             self.assertIn(token, app_js)
         for token in ("renderPlanner", "plannerSave", "adventure_planning", "/api/adventure-plans/recommend",
-                      "探险到期 · 待续跑"):
+                      "探险到期 · 待续跑", "plannerOptionsSignature", "plannerOptionsHtml",
+                      "nextItemsSignature !== plannerItemsSignature", "规划列表已同步探险状态"):
             self.assertIn(token, app_js)
-        for token in ('id="adventurePlanner"', 'id="plannerAdd"', 'id="plannerStart"', 'id="plannerPause"', 'id="plannerRuns"', "同一植物同时只能1条"):
+        for token in ('id="adventurePlanner"', 'id="plannerAdd"', 'id="plannerStart"', 'id="plannerPause"', 'id="plannerRuns"',
+                      'id="plannerDataNote"', "同一植物同时只能1条"):
             self.assertIn(token, html)
         css = self.request("/web/styles.css")[2].decode("utf-8")
         self.assertIn(".btn.is-busy", css)
