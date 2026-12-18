@@ -868,8 +868,8 @@ class Store:
         with self._conn() as c:
             c.execute(f"UPDATE adventure_runs SET {','.join(parts)} WHERE id=?", values)
             row = c.execute("SELECT * FROM adventure_runs WHERE id=?", (run_id,)).fetchone()
-            if row is not None and fields.get("status") in ("claimed", "failed", "cancelled"):
-                step_state = "done" if fields.get("status") == "claimed" else ("planned" if fields.get("status") == "failed" else "cancelled")
+            if row is not None and fields.get("status") in ("claimed", "reconciled", "failed", "cancelled"):
+                step_state = "done" if fields.get("status") in ("claimed", "reconciled") else ("planned" if fields.get("status") == "failed" else "cancelled")
                 # failed运行（如启动失败/领取重试耗尽）把该步骤放回待命，允许恢复计划后重试；claimed则完成。
                 c.execute("UPDATE adventure_plan_steps SET state=?,updated_at=? WHERE run_id=? AND state='active'",
                           (step_state, now_iso(), run_id))
@@ -882,6 +882,52 @@ class Store:
             else:
                 rows = c.execute("SELECT * FROM adventure_runs WHERE status IN ('starting','exploring','due','claiming') ORDER BY due_at,id").fetchall()
         return [self._run_row(r) for r in rows]
+
+    def reconcile_adventure_runs(self, *, item_ids: list[str] | None = None, states: dict | None = None) -> list[dict]:
+        """以最新真实界面状态关闭已结束但未回写的运行，释放同植物预留。
+
+        典型：计划派出后由玩家在游戏里手动领奖，adventure_states已available/次数已恢复，
+        但adventure_runs仍exploring。若不关闭，validate_plan_steps会把旧run当进行中扣光次数。
+        只有确定性的 available/exhausted 才关闭；unknown/locked不擅自对账。
+        """
+        observed = states or self.adventure_state_map()
+        wanted = set(item_ids) if item_ids else None
+        ts = now_iso()
+        changed: list[dict] = []
+        with self._conn() as c:
+            c.execute("BEGIN IMMEDIATE")
+            rows = c.execute(
+                "SELECT * FROM adventure_runs WHERE status IN ('starting','exploring','due','claiming') ORDER BY id"
+            ).fetchall()
+            for raw in rows:
+                r = dict(raw)
+                if wanted is not None and r["item_id"] not in wanted:
+                    continue
+                state = observed.get(r["item_id"]) or {}
+                state_status = state.get("status")
+                if state_status not in ("available", "exhausted"):
+                    continue
+                try:
+                    details = json.loads(r.get("details") or "{}")
+                except Exception:
+                    details = {}
+                details["reconciled_from_screen"] = {
+                    "at": ts, "reason": "screen_shows_run_no_longer_active", "state_status": state_status,
+                    "screen_remaining_attempts": state.get("remaining_attempts"), "observed_at": state.get("observed_at"),
+                }
+                c.execute(
+                    "UPDATE adventure_runs SET status='reconciled',finished_at=?,updated_at=?,details=? WHERE id=?",
+                    (ts, ts, _json(details), r["id"]),
+                )
+                if r.get("step_id") is not None:
+                    c.execute(
+                        "UPDATE adventure_plan_steps SET state='done',updated_at=? WHERE id=? AND run_id=? AND state='active'",
+                        (ts, r["step_id"], r["id"]),
+                    )
+                changed.append({"run_id": r["id"], "plan_id": r.get("plan_id"), "item_id": r["item_id"],
+                                "from": r["status"], "to": "reconciled", "screen_status": state_status,
+                                "remaining_attempts": state.get("remaining_attempts")})
+        return changed
 
     def list_adventure_runs(self, limit: int = 40):
         with self._conn() as c:

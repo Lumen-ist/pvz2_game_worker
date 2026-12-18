@@ -930,7 +930,7 @@ function renderPlanner() {
       <span class="planner-step-btns"><button type="button" data-planner-move="up" data-step-id="${s.id}" ${!editable || pi <= 0 ? "disabled" : ""} title="上移">↑</button><button type="button" data-planner-move="down" data-step-id="${s.id}" ${!editable || pi >= planned.length - 1 ? "disabled" : ""} title="下移">↓</button><button type="button" data-planner-delete="${s.id}" ${!editable ? "disabled" : ""} title="移除待命步骤">×</button></span>
     </div>`;
   }).join("") : `<p class="planner-empty">还没有步骤。先点上方同步探险状态，再选择植物、次数和优先级。</p>`;
-  const runLabels = { starting: "准备中", exploring: "探险中", due: "到期待领取", claiming: "领取中", claimed: "已领取", failed: "失败", cancelled: "已取消" };
+  const runLabels = { starting: "准备中", exploring: "探险中", due: "到期待领取", claiming: "领取中", claimed: "已领取", reconciled: "已对账关闭", failed: "失败", cancelled: "已取消" };
   const runs = info.recent_runs || [];
   plannerDom.runs.innerHTML = runs.length ? runs.slice(0, 12).map((r) => `<span class="planner-run-chip is-${esc(r.status)}"><b>${esc(plannerItemMeta(r.item_id).name)}</b>${esc(runLabels[r.status] || r.status)} · ${esc(formatTime(r.claimed_at || r.finished_at || r.due_at, true))}${r.source === "adopted_local_estimate" ? " · 历史接管" : ""}</span>`).join("") : `<span class="planner-empty">暂无运行记录</span>`;
   const status = plan && plan.status;

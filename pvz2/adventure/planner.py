@@ -79,6 +79,10 @@ def validate_plan_steps(steps: list[dict], catalog: dict, states: dict[str, dict
     active_counts: dict[str, int] = {}
     linked = set()
     for r in active_runs:
+        # 防御性一致化：最新实屏已说available/exhausted时，旧run即使还没对账也绝不能
+        # 再扣同一株的次数（用户手工领取后曾出现余1次却校验成最多0次）。
+        if (states.get(r.get("item_id")) or {}).get("status") not in ("exploring", "completed"):
+            continue
         active_counts[r["item_id"]] = active_counts.get(r["item_id"], 0) + 1
         linked.add(r["item_id"])
     # 画面里正在探险/待领取、但尚未进入本计划runs账本的（手工/旧记录）同样占用一次次数，

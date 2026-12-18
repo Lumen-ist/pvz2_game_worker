@@ -70,8 +70,13 @@ class PlannerPolicyTest(unittest.TestCase):
         self.assertIn("最多还能安排 2 次", err)
         _, err = validate_plan_steps([{"item_id": "B"}], catalog, state, [])
         self.assertIn("剩余次数未知", err)
-        _, err = validate_plan_steps([{"item_id": "A"}, {"item_id": "A"}], catalog, state, [{"item_id": "A"}])
+        active_state = {**state, "A": {"status": "exploring", "remaining_attempts": 2}}
+        _, err = validate_plan_steps([{"item_id": "A"}, {"item_id": "A"}], catalog, active_state, [{"item_id": "A"}])
         self.assertIn("最多还能安排 1 次", err)
+        # 最新状态已经available，但活跃runs表还残留旧记录：绝不能再把次数预留成0。
+        good_stale, stale_err = validate_plan_steps([{"item_id": "A"}, {"item_id": "A"}], catalog, state, [{"item_id": "A"}])
+        self.assertIsNone(stale_err)
+        self.assertEqual(len(good_stale), 2)
         _, err = validate_plan_steps([{"item_id": "A", "priority": 99}], catalog, state, [])
         self.assertIn("priority", err)
         _, err = validate_plan_steps([{"item_id": "C", "is_fallback": False}], catalog, state, [])
@@ -99,6 +104,7 @@ class PlannerStoreTest(unittest.TestCase):
         ])
         self.assertEqual([s["item_id"] for s in plan["steps"]], ["adv-039", "adv-039", "adv-002", "adv-005"])
         first = plan["steps"][0]
+        self.store.mark_exploration_started(first["item_id"])
         run = self.store.create_adventure_run(plan_id=plan["id"], step_id=first["id"], item_id=first["item_id"],
                                               started_at="2026-12-17T20:00:00+08:00", duration_seconds=28800)
         self.assertEqual(run["due_at"], "2026-12-18T04:00:00+08:00")

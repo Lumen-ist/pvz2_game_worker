@@ -48,6 +48,11 @@ class AppService:
             self.worker.start()
             self._start_log_maintenance()
             self._start_adventure_planner()
+        # 上次进程退出期间可能已在游戏里手工领取：启动时以已落盘的最新真实状态
+        # 关闭过期的计划运行，避免显示有余次却被旧run预留扣成0。
+        reconciled = self.store.reconcile_adventure_runs()
+        if reconciled:
+            logger(f"探险运行账本对账：{len(reconciled)}条已结束运行按最新实屏状态关闭（remaining attempts/同植物锁已释放）")
 
     def close(self):
         self._maintenance_stop.set()
@@ -194,6 +199,8 @@ class AppService:
         self.worker.wake()
 
     def adventure_plan_save(self, steps, *, name=None, settings=None):
+        # 保存前再对账一次（运行中的领取可能刚由手动作业完成），随后校验用最新次数。
+        self.store.reconcile_adventure_runs()
         existing = self.store.current_adventure_plan()
         merged = dict(existing.get("settings", {})) if existing else {
             "auto_shutdown": True, "preempt_coinfarm": True, "resume_interrupted": True, "allow_fallback": True,
@@ -593,12 +600,17 @@ class AppService:
             result = scan_all(ctx, ui, self.store.catalog, rt)
             rt.progress(96, "写回状态数据库")
             saved = self.store.apply_adventure_scan(result.observations, source="vision_scan")
+            reconciled_runs = self.store.reconcile_adventure_runs()
             counts = Counter(o["status"] for o in result.observations)
             label_counts = {STATUS_LABEL.get(k, k): v for k, v in counts.items()}
             attempts_read = sum(1 for o in result.observations if o.get("remaining_attempts") is not None)
             payload = {"counts": dict(counts), "changed": saved["changed"], "warnings": result.warnings,
-                       "pages": result.pages, "attempts_read": attempts_read}
+                       "pages": result.pages, "attempts_read": attempts_read,
+                       "reconciled_runs": reconciled_runs}
             rt.log(f"扫描结果：{label_counts}；从实屏读到剩余次数 {attempts_read}/{len(result.observations)} 项；状态/次数有变化 {len(saved['changed'])} 项", level="success")
+            if reconciled_runs:
+                rt.log("按最新实屏已结束状态关闭过期运行：" + "、".join(f"{x['item_id']}#{x['run_id']}" for x in reconciled_runs),
+                       level="info", data={"reconciled_runs": reconciled_runs})
             if saved["changed"]:
                 for ch in saved["changed"]:
                     rt.log(f"  {ch['item_id']}：{ch['from']} → {ch['to']}（剩余次数 {ch['attempts']}）")
@@ -918,6 +930,9 @@ class AppService:
                            level="warning")
             result["claimed_ids"] = [x["item_id"] for x in result["claimed"]]
             result["reconciled_ids"] = [x["item_id"] for x in result["reconciled"]]
+            touched = result["claimed_ids"] + result["reconciled_ids"]
+            if touched:
+                result["reconciled_runs"] = self.store.reconcile_adventure_runs(item_ids=touched)
             result["skipped_ids"] = [x["item_id"] for x in result["skipped"]]
             result["ad_watched"] = False
             stopped = self.store.is_cancel_requested(tid)

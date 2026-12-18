@@ -134,6 +134,43 @@ class RealAttemptsPersistenceTest(unittest.TestCase):
         again = self.store.mark_adventure_claimed("adv-039", source="claim_reconciled", observed_remaining_attempts=1)
         self.assertFalse(again["changed"])
 
+    def test_stale_plan_run_is_closed_by_real_state_and_plan_save_accepts_remaining_attempt(self):
+        # 复现用户组合：本地显示可开始余1，但昨晚派出的run还是exploring。
+        plan = self.svc.adventure_plan_save([{"item_id": "adv-039", "priority": 1}])
+        step = plan["steps"][0]
+        self.store.mark_exploration_started("adv-039")
+        run = self.store.create_adventure_run(plan_id=plan["id"], step_id=step["id"], item_id="adv-039",
+                                              started_at="2026-12-17T23:33:14+08:00", duration_seconds=28800)
+        self.assertEqual(len(self.store.active_adventure_runs()), 1)
+        # 玩家在游戏里手动领取：真实状态已available余1；旧run没有自动回写。
+        local = self.store.mark_adventure_claimed("adv-039", source="claim_verified", observed_remaining_attempts=1)
+        self.assertEqual(local["remaining_attempts"], 1)
+        self.assertEqual(len(self.store.active_adventure_runs()), 1, "这是本次对账前的残留问题")
+        # 从规划器再次保存时先对账，再校验：同一株剩余的1次必须可用，不能被旧run扣成0。
+        saved = self.svc.adventure_plan_save([{"item_id": "adv-039", "priority": 1}])
+        self.assertEqual([(x["item_id"], x["state"]) for x in saved["steps"]],
+                         [("adv-039", "done"), ("adv-039", "planned")])
+        self.assertEqual(self.store.active_adventure_runs(), [])
+        old = next(r for r in self.store.list_adventure_runs() if r["id"] == run["id"])
+        self.assertEqual(old["status"], "reconciled")
+        self.assertEqual(old["details"]["reconciled_from_screen"]["state_status"], "available")
+        self.assertEqual(old["details"]["reconciled_from_screen"]["screen_remaining_attempts"], 1)
+        # 旧计划被本次保存复用为同一planning计划里唯一的planned新步骤；原active步骤已释放为done。
+        self.assertEqual(saved["id"], plan["id"])
+        with self.store._conn() as c:
+            old_step = c.execute("SELECT state,run_id FROM adventure_plan_steps WHERE id=?", (step["id"],)).fetchone()
+        self.assertEqual((old_step["state"], old_step["run_id"]), ("done", run["id"]))
+
+    def test_reconcile_only_closes_definite_states_not_genuine_exploring(self):
+        plan = self.svc.adventure_plan_save([{"item_id": "adv-039", "priority": 1}])
+        step = plan["steps"][0]
+        self.store.mark_exploration_started("adv-039")
+        run = self.store.create_adventure_run(plan_id=plan["id"], step_id=step["id"], item_id="adv-039",
+                                              started_at="2026-12-17T23:33:14+08:00", duration_seconds=28800)
+        self.assertEqual(self.store.reconcile_adventure_runs(), [])
+        self.assertEqual([r["id"] for r in self.store.active_adventure_runs()], [run["id"]])
+        self.assertEqual(self.store.adventure_state_map()["adv-039"]["status"], "exploring")
+
 
 if __name__ == "__main__":
     unittest.main()
