@@ -77,6 +77,13 @@ class AdventureVisionTest(unittest.TestCase):
             got = [r.status for r in merged]
             want = [x["initial"]["status"] for x in items]
             self.assertEqual(got, want, f"tab {tab}")
+            # 2026-12-18新增：次数也从同一行实屏数字回读。2026-12-16全部参考页中
+            # 可开始/探险中/待领取的36项应对应名录初始次数，且不允许把未读清的当0。
+            for item, row in zip(items, merged):
+                if row.status in ("available", "exploring", "completed"):
+                    self.assertEqual(row.remaining_attempts, item["initial"].get("attempts"),
+                                     (tab, item["id"], item["name"], row.status, row.evidence.get("remaining_attempts_ocr")))
+                    self.assertIsNotNone(row.evidence.get("remaining_attempts_ocr"))
 
     def test_historical_exploring_completed_locked_exhausted(self):
         expected = {

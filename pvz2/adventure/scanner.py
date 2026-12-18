@@ -71,7 +71,8 @@ def scan_all(ctx, ui: AdventureUI, catalog: dict, rt=None) -> ScanResult:
             "label": tab_labels.get(tab, ""),
             "top": [r.as_dict() for r in top.rows],
             "bottom": [r.as_dict() for r in bottom.rows],
-            "items": [{"item_id": it["id"], "status": r.status} for it, r in zip(this_tab, merged)],
+            "items": [{"item_id": it["id"], "status": r.status, "remaining_attempts": r.remaining_attempts}
+                      for it, r in zip(this_tab, merged)],
         }
         for item, row in zip(this_tab, merged):
             result.observations.append(
@@ -82,6 +83,7 @@ def scan_all(ctx, ui: AdventureUI, catalog: dict, rt=None) -> ScanResult:
                     "slot": row.slot,
                     "confidence": row.confidence,
                     "evidence": row.evidence,
+                    "remaining_attempts": row.remaining_attempts,
                 }
             )
             if row.status == "unknown":

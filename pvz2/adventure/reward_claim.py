@@ -4,7 +4,8 @@
     1. 列表的“探险完成”金橙横幅（adv_done）可点击，打开独立完成面板；
     2. 面板底部只有一枚紫色【完成探险】按钮，点击后直接返回列表；
        “观看广告·翻倍领取”是另一组黄/绿图标，本模块绝不点击；
-    3. 领取后该行变成紫色【开始】/available，剩余次数减1、空闲小队加1。
+    3. 领取后该行变成紫色【开始】/available，空闲小队加1；剩余次数以领取后
+       该行实际显示的数字为准（不再假设一定比本地旧值少1，跨日可能已恢复次数）。
 """
 
 from __future__ import annotations
@@ -180,11 +181,11 @@ def claim_completed_item(ctx, ui, catalog: dict, item_id: str, rt=None) -> dict:
     if row.status == "available":
         # 预测到期但屏幕实际已可开始：可能用户已经在外部领取。不点击，交给上层对账。
         return {"item_id": item_id, "title": title, "outcome": "already_available", "clicked": False,
-                "observed_status": row.status}
+                "observed_status": row.status, "observed_remaining_attempts": row.remaining_attempts}
     if row.status == "exploring":
         # 计时边界或服务器时间略慢时可能还差一两秒：不视为故障，更不点击，只报告仍需等待。
         return {"item_id": item_id, "title": title, "outcome": "not_ready_yet", "clicked": False,
-                "observed_status": row.status}
+                "observed_status": row.status, "observed_remaining_attempts": row.remaining_attempts}
     if row.status != "completed":
         shot = ctx.save_shot(f"adv_claim_expected_completed_{item_id}")
         raise ClaimError(
@@ -222,14 +223,29 @@ def claim_completed_item(ctx, ui, catalog: dict, item_id: str, rt=None) -> dict:
     # 领取成功实机约1秒回列表；轮询确认按钮消失，再重新定位该行看到紫色开始按钮。
     deadline = time.monotonic() + 9.0
     observed_after = None
+    observed_remaining = None
     while time.monotonic() < deadline:
         time.sleep(0.35)
         rgb = ui.frame()
         if claim_button(rgb) is not None:
             continue
-        observed_after = parse_page(rgb, ctx.matcher, ctx.threshold).rows[loc["slot"]].status
+        observed_row = parse_page(rgb, ctx.matcher, ctx.threshold).rows[loc["slot"]]
+        observed_after = observed_row.status
+        observed_remaining = getattr(observed_row, "remaining_attempts", None)
         if observed_after == "available":
             break
+    # 领取成功后列表可能先恢复紫色按钮、数字描边还在最后一帧动画；短轮询把实屏次数读稳。
+    # 读不清时返回None，上层回退本地扣减并将在下次全量扫描被真实值纠正。
+    if observed_after == "available" and observed_remaining is None:
+        ocr_deadline = time.monotonic() + 1.5
+        while time.monotonic() < ocr_deadline:
+            time.sleep(0.2)
+            rgb = ui.frame()
+            probe = parse_page(rgb, ctx.matcher, ctx.threshold).rows[loc["slot"]]
+            probe_remaining = getattr(probe, "remaining_attempts", None)
+            if probe.status == "available" and probe_remaining is not None:
+                observed_remaining = probe_remaining
+                break
     if observed_after != "available":
         shot = ctx.save_shot(f"adv_claim_{item_id}_not_verified")
         raise ClaimError(
@@ -245,5 +261,6 @@ def claim_completed_item(ctx, ui, catalog: dict, item_id: str, rt=None) -> dict:
         "item_id": item_id, "title": title, "outcome": "claimed", "clicked": True,
         "clicked_banner": [bx, by], "clicked_complete": [btn["x"], btn["y"]],
         "button": btn, "status_after": "available", "ad_watched": False,
+        "observed_remaining_attempts": observed_remaining,
         "evidence_banner": evidence_banner, "evidence_modal": evidence_modal, "evidence_after": evidence_after,
     }

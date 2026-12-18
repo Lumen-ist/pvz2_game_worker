@@ -595,12 +595,13 @@ class AppService:
             saved = self.store.apply_adventure_scan(result.observations, source="vision_scan")
             counts = Counter(o["status"] for o in result.observations)
             label_counts = {STATUS_LABEL.get(k, k): v for k, v in counts.items()}
-            rt.log(f"扫描结果：{label_counts}；状态有变化 {len(saved['changed'])} 项", level="success")
+            attempts_read = sum(1 for o in result.observations if o.get("remaining_attempts") is not None)
+            payload = {"counts": dict(counts), "changed": saved["changed"], "warnings": result.warnings,
+                       "pages": result.pages, "attempts_read": attempts_read}
+            rt.log(f"扫描结果：{label_counts}；从实屏读到剩余次数 {attempts_read}/{len(result.observations)} 项；状态/次数有变化 {len(saved['changed'])} 项", level="success")
             if saved["changed"]:
                 for ch in saved["changed"]:
                     rt.log(f"  {ch['item_id']}：{ch['from']} → {ch['to']}（剩余次数 {ch['attempts']}）")
-            payload = {"counts": dict(counts), "changed": saved["changed"], "warnings": result.warnings,
-                       "pages": result.pages}
         finally:
             cleanup = self._close_adventure_after_task(ui, rt)
         payload["screen_cleanup"] = cleanup
@@ -895,17 +896,21 @@ class AppService:
                     local = self.store.mark_adventure_claimed(
                         item_id, source="claim_verified",
                         evidence={"task_id": tid, "button": outcome.get("button"), "ad_watched": False},
+                        observed_remaining_attempts=outcome.get("observed_remaining_attempts"),
                     )
                     result["claimed"].append({**outcome, "local_state": local})
-                    rt.log(f"已直接领取 {item_id} {outcome['title']}；本地写回 available、剩余次数{local.get('remaining_attempts')}、空闲小队{local.get('idle_squads')}，未观看广告",
+                    remaining_note = (f"实屏回读剩余次数{local.get('remaining_attempts')}" if local.get("remaining_attempts_source") == "screen_ocr"
+                                      else f"实屏次数未读清，暂按本地扣减记{local.get('remaining_attempts')}（下次扫描纠正）")
+                    rt.log(f"已直接领取 {item_id} {outcome['title']}；本地写回 available、{remaining_note}、空闲小队{local.get('idle_squads')}，未观看广告",
                            level="success", data={"item_id": item_id, "claimed": True})
                 elif outcome["outcome"] == "already_available":
                     local = self.store.mark_adventure_claimed(
                         item_id, source="claim_reconciled",
                         evidence={"task_id": tid, "reason": "预测到期但实屏已是紫色开始，可能已由用户在外部领取"},
+                        observed_remaining_attempts=outcome.get("observed_remaining_attempts"),
                     )
                     result["reconciled"].append({**outcome, "local_state": local})
-                    rt.log(f"预测到期项 {item_id} 实屏已是可开始：可能已被外部领取；未重复点击，已对账次数/空闲小队（+1小队）",
+                    rt.log(f"预测到期项 {item_id} 实屏已是可开始：可能已被外部领取；未重复点击，已按实屏剩余次数{local.get('remaining_attempts')}对账/释放小队",
                            level="warning")
                 elif outcome["outcome"] == "not_ready_yet":
                     result["skipped"].append(outcome)
@@ -1043,8 +1048,8 @@ class AppService:
                 "last_sync": last_sync,
                 "reward_claim": claim_plan,
                 "notes": [
-                    "植物实名已由用户确认；40项均已解锁。月球基地：adv-039宇宙豌豆射手（第3天，剩2次）、adv-040重力树（第8天，剩5次）。",
-                    "剩余次数来自 2026-12-16 实机逐行盘点；实机确认出发后次数不立即减少，因此开始动作不擅自扣减次数。",
+                    "植物实名已由用户确认；40项均已解锁。月球基地：adv-039宇宙豌豆射手（第3天）、adv-040重力树（第8天）。",
+                    "剩余次数优先取最近全量扫描或领奖后同一实屏数字（本地字形识别）；读不清才保留旧值/回退并标注来源。出发时次数不立即减少，领奖后不再盲信旧值减一。",
                     "探险状态由每次全量扫描复核；空闲小队 = 总小队 − 探险中 − 已完成待领取。",
                     "奖励领取先按本系统记录的启动时间+时长预测到期项，只访问命中位置；来源不明才回退全量扫描；全程不观看广告。",
                 ],

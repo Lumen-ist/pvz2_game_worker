@@ -21,6 +21,8 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
+from .attempts import analyze_remaining_attempts
+
 SLOT_Y = (442, 682, 920)
 
 
@@ -30,6 +32,7 @@ class RowObservation:
     status: str
     confidence: float = 0.0
     evidence: dict = field(default_factory=dict)
+    remaining_attempts: int | None = None
 
     def as_dict(self) -> dict:
         return {
@@ -37,6 +40,7 @@ class RowObservation:
             "status": self.status,
             "confidence": round(float(self.confidence), 3),
             "evidence": self.evidence,
+            "remaining_attempts": self.remaining_attempts,
         }
 
 
@@ -135,6 +139,15 @@ def parse_page(rgb: np.ndarray, matcher, threshold: float = 0.75) -> PageObserva
             found[slot] = RowObservation(slot, "unknown", 0.0, {"red_notice_pixels": red_px})
 
     idle, total = read_squads(rgb)
+    # 次数必须来自当前这行字面值。读不清/不在已知字形范围返回None，上层保留旧值，
+    # 不能继续用“领奖就本地减一”的猜测覆盖跨日恢复后的真实次数。
+    for slot, row in found.items():
+        ocr = analyze_remaining_attempts(rgb, slot)
+        debug[f"attempts_{slot}"] = ocr
+        if row.status in ("available", "exploring", "completed") and ocr.get("value") is not None:
+            row.remaining_attempts = int(ocr["value"])
+            row.evidence = dict(row.evidence or {})
+            row.evidence["remaining_attempts_ocr"] = ocr
     return PageObservation(
         rows=[found[i] for i in range(3)],
         idle_squads=idle,
@@ -183,5 +196,5 @@ def merge_pages(top: PageObservation, bottom: PageObservation, total_items: int)
     for idx, status in enumerate(merged):
         src = top.rows[idx] if idx < 3 else bottom.rows[idx - (total_items - 3)]
         # 重叠项用 top 观测；上面 src 对 idx<3 正确。
-        out.append(RowObservation(idx, status, src.confidence, src.evidence))
+        out.append(RowObservation(idx, status, src.confidence, src.evidence, src.remaining_attempts))
     return out

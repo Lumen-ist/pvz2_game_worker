@@ -342,13 +342,16 @@ class Store:
             )
         return {"item_id": item_id, "status": "exploring", "remaining_attempts": attempts, "idle_squads": idle}
 
-    def mark_adventure_claimed(self, item_id: str, *, source="claim_verified", evidence=None) -> dict:
-        """实机确认完成探险已领奖后写回：可用、次数-1、释放一支小队。
+    def mark_adventure_claimed(self, item_id: str, *, source="claim_verified", evidence=None,
+                               observed_remaining_attempts: int | None = None) -> dict:
+        """实机确认完成探险已领奖后写回：可用、释放一支小队。
 
         也用于预测命中但屏幕实际已是“可开始”的对账（可能已被用户在外部领取）。
-        对已 available 的项目幂等，不重复扣次数或增加空闲小队。
+        剩余次数优先用领取后同一实屏OCR值：跨日恢复次数后旧值-1可能是错的。
+        只有OCR未读到才回退旧的本地减一；对已available且OCR值没变的情况幂等。
         """
         ts = now_iso()
+        observed = None if observed_remaining_attempts is None else max(0, int(observed_remaining_attempts))
         with self._conn() as c:
             c.execute("BEGIN IMMEDIATE")
             old = c.execute("SELECT * FROM adventure_states WHERE item_id=?", (item_id,)).fetchone()
@@ -359,18 +362,39 @@ class Store:
             except Exception:
                 details = {}
             if old["status"] == "available":
+                if observed is not None and observed != old["remaining_attempts"]:
+                    details["last_claimed_estimate"] = {
+                        "at": ts, "after_status": "available", "remaining_attempts": observed,
+                        "remaining_attempts_source": "screen_ocr", "evidence": evidence or {}, "source": source,
+                    }
+                    c.execute(
+                        """UPDATE adventure_states SET status='available',remaining_attempts=?,observed_at=?,source=?,details=?
+                           WHERE item_id=?""", (observed, ts, source, _json(details), item_id),
+                    )
+                    c.execute(
+                        "INSERT INTO app_state(key,value) VALUES('last_sync',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                        (_json({"at": ts, "source": source}),),
+                    )
+                    return {"item_id": item_id, "changed": True, "already_available": True,
+                            "remaining_attempts": observed, "remaining_attempts_source": "screen_ocr"}
                 return {"item_id": item_id, "changed": False, "already_available": True,
                         "remaining_attempts": old["remaining_attempts"]}
-            attempts = old["remaining_attempts"]
-            if old["status"] in ("exploring", "completed") and attempts is not None and attempts > 0:
-                # 实机：出发时列表仍显示旧次数；在“完成探险”领取后实际减少一次。
-                attempts -= 1
+            if observed is not None:
+                attempts = observed
+                attempts_source = "screen_ocr"
+            else:
+                attempts = old["remaining_attempts"]
+                attempts_source = "local_decrement_fallback"
+                if old["status"] in ("exploring", "completed") and attempts is not None and attempts > 0:
+                    # OCR不可用时的保守回退。到期扫描会再用实屏数字纠正，绝不把它充当已验证读数。
+                    attempts -= 1
             total_row = c.execute("SELECT value FROM app_state WHERE key='total_squads'").fetchone()
             total_n = int(total_row["value"]) if total_row else 4
             idle_row = c.execute("SELECT value FROM app_state WHERE key='idle_squads'").fetchone()
             idle = min(total_n, int(idle_row["value"]) + 1) if idle_row else 0
             details["last_claimed_estimate"] = {
                 "at": ts, "after_status": "available", "remaining_attempts": attempts,
+                "remaining_attempts_source": attempts_source,
                 "evidence": evidence or {}, "source": source,
             }
             c.execute(
@@ -384,7 +408,8 @@ class Store:
                 (_json({"at": ts, "source": source}),),
             )
         return {"item_id": item_id, "changed": True, "already_available": False,
-                "status": "available", "remaining_attempts": attempts, "idle_squads": idle}
+                "status": "available", "remaining_attempts": attempts, "idle_squads": idle,
+                "remaining_attempts_source": attempts_source}
 
     # -------------------------------------------------------- adventure claims
 
