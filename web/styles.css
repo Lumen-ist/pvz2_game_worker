@@ -528,6 +528,13 @@ button.nav-item { font: inherit; }
 .cf-round-custom.is-invalid input { border-color:rgba(255,133,120,.65); color:#ffb2a4; }
 .cf-round-custom.is-disabled { opacity:.5; pointer-events:none; }
 .cf-actions { display:flex; align-items:stretch; gap:9px; margin-top:14px; flex-wrap:wrap; }
+.cf-shutdown-option { display:flex; align-items:flex-start; gap:9px; margin-top:12px; padding:10px 12px; border-radius:11px; border:1px solid rgba(135,205,178,.15); background:rgba(14,41,33,.42); cursor:pointer; }
+.cf-shutdown-option:has(input:checked) { border-color:rgba(126,225,190,.32); background:rgba(65,170,138,.1); }
+.cf-shutdown-option input { width:16px; height:16px; margin:2px 0 0; accent-color:#65d9b3; flex:none; cursor:pointer; }
+.cf-shutdown-option:has(input:disabled) { opacity:.58; cursor:default; }
+.cf-shutdown-option input:disabled { cursor:default; }
+.cf-shutdown-copy strong { display:block; color:#dce8d5; font-size:12px; font-weight:650; letter-spacing:.01em; }
+.cf-shutdown-copy small { display:block; margin-top:3px; color:#8da797; font-size:10.5px; line-height:1.6; }
 .cf-start-btn { appearance:none; flex:1; min-width:210px; display:flex; align-items:center; gap:11px; padding:10px 15px; border:1px solid rgba(255,233,173,.55); border-radius:13px; cursor:pointer; text-align:left; color:#2d2812; background:linear-gradient(135deg,#ffe794 0%,#ffcf64 48%,#f3b146 100%); box-shadow:0 12px 25px rgba(244,178,62,.19), inset 0 1px 0 rgba(255,255,255,.6); transition:transform .18s, filter .18s; }
 .cf-start-btn:hover:not(:disabled) { transform:translateY(-1px); filter:brightness(1.055); }
 .cf-start-btn:disabled { cursor:not-allowed; filter:saturate(.5); opacity:.58; transform:none; }

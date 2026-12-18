@@ -445,7 +445,11 @@ class AppService:
             if requested > 0 and remaining <= 0:
                 self.store.set_planner_state(preempted_task_id=None)
                 return
-            nt = self.store.create_task("coinfarm", "run", {"rounds": remaining, "resume_of": tid}, priority=45)
+            nt_payload = {"rounds": remaining, "resume_of": tid}
+            # 关机选择属于整项金币工作：被探险抢占只是分段，最后一段完成仍按选项收尾。
+            if (t.get("payload") or {}).get("shutdown_after") is True:
+                nt_payload["shutdown_after"] = True
+            nt = self.store.create_task("coinfarm", "run", nt_payload, priority=45)
             self.store.set_planner_state(preempted_task_id=None, resumed_task_id=nt["id"])
             self.worker.wake()
             rt.log(f"▶ 已创建金币工坊续跑段 `{nt['id']}`：原任务 `{tid}` 已完成{completed}轮，本次继续{remaining if remaining else 0}轮"
@@ -767,7 +771,11 @@ class AppService:
         from .coinfarm.controller import CoinfarmController
 
         cfg = self.config.get("coinfarm", {})
-        rounds = (task.get("payload") or {}).get("rounds", cfg.get("rounds_default", 0))
+        payload = task.get("payload") or {}
+        rounds = payload.get("rounds", cfg.get("rounds_default", 0))
+        shutdown_after = payload.get("shutdown_after", False)
+        if not isinstance(shutdown_after, bool):
+            raise StepError("shutdown_after 必须是布尔值")
         if isinstance(rounds, bool) or not isinstance(rounds, int) or rounds < 0 or rounds > int(cfg.get("rounds_max", 30)):
             raise StepError(f"rounds 必须是 0（连续直到手动停）或 1..{cfg.get('rounds_max', 30)}")
         tid = task["id"]
@@ -791,12 +799,38 @@ class AppService:
             result = controller.run(rounds=rounds)
             interrupted_by_planner = self.store.is_preempt_requested(tid)
             result["interrupted_by_planner"] = interrupted_by_planner
+            result["shutdown_after"] = shutdown_after
             if (task.get("payload") or {}).get("resume_of"):
                 result["resume_of"] = task["payload"]["resume_of"]
             status = ("paused_for_adventure" if interrupted_by_planner else "stopped") if result.get("stopped_by_user") else "completed"
             if interrupted_by_planner:
                 result["paused_segment_rounds_completed"] = result.get("completed_rounds", 0)
                 rt.log("⏸ 金币工坊已在当前轮稳定结算点暂停，将由探险调度器在完成领取/续排后续跑剩余轮数。", level="warning")
+            completed = int(result.get("completed_rounds") or 0)
+            # 仅“正常刷完”才自动关机：指定轮数全部完成，或连续模式由用户安全停止。
+            # 被探险计划抢占必须保留MuMu给紧接着的领取/续排；异常由except处理，保持现场。
+            requested_complete = completed >= rounds if rounds > 0 else bool(result.get("stopped_by_user"))
+            should_shutdown = bool(shutdown_after and not interrupted_by_planner and requested_complete)
+            if should_shutdown:
+                from .device_power import shutdown_mumu, stop_game
+                rt.log(f"🧹 已按选项刷完金币（{completed}/{rounds if rounds > 0 else '连续'}轮）：开始关闭游戏和MuMu模拟器…")
+                stop_info = stop_game(ctx)
+                power_info = shutdown_mumu(self.config, log=rt.log)
+                result["auto_shutdown"] = {
+                    "requested": True, "attempted": True, "ok": bool(power_info.get("ok")),
+                    "game_stop": stop_info, "mumu_shutdown": power_info,
+                }
+                if power_info.get("ok"):
+                    rt.log("✅ 刷金币收尾完成：已请求关闭游戏和MuMu模拟器（官方shutdown指令已接受）。", level="success")
+                else:
+                    rt.log(f"⚠ 金币已全部完成，但关闭MuMu未确认：{power_info.get('error') or '见运行日志'}；金币结果已保留。", level="warning")
+            elif shutdown_after:
+                reason = "preempted_by_adventure_planner" if interrupted_by_planner else "stopped_before_requested_rounds"
+                result["auto_shutdown"] = {"requested": True, "attempted": False, "ok": False, "skipped": True, "reason": reason}
+                if interrupted_by_planner:
+                    rt.log("ℹ 本任务勾选了刷完关闭设备，但被探险到期抢占，本次不关闭MuMu；续跑段完成后会再按选项收尾。")
+            else:
+                result["auto_shutdown"] = {"requested": False, "attempted": False}
             self.store.update_coinfarm_run(
                 tid, status=status, finished_at=now_iso(),
                 rounds_requested=rounds, rounds_completed=result.get("completed_rounds", 0),

@@ -160,7 +160,12 @@ class Handler(BaseHTTPRequestHandler):
                 rounds = body.get("rounds", cfg.get("rounds_default", 0))
                 if isinstance(rounds, bool) or not isinstance(rounds, int) or rounds < 0 or rounds > int(cfg.get("rounds_max", 30)):
                     raise ApiError(400, f"rounds 必须是 0（连续直到手动停）或 1..{cfg.get('rounds_max', 30)}")
-                task = self.service.submit("coinfarm", "run", {"rounds": rounds})
+                payload = {"rounds": rounds}
+                if "shutdown_after" in body:
+                    if not isinstance(body["shutdown_after"], bool):
+                        raise ApiError(400, "shutdown_after 必须是布尔值")
+                    payload["shutdown_after"] = body["shutdown_after"]
+                task = self.service.submit("coinfarm", "run", payload)
                 self._json(202, {"ok": True, "task": task})
             elif path == "/api/adventures/run":
                 ids = body.get("item_ids")

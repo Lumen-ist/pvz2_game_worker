@@ -72,6 +72,7 @@ const cfDom = {
   view: $("#coinfarmView"), nav: $("#navCoinfarm"), navAdventure: $("#navAdventure"), crumb: $("#crumbCurrent"),
   heroState: $("#cfHeroState"), rounds: $("#cfRounds"), start: $("#cfStart"), startLabel: $("#cfStartLabel"),
   customRounds: $("#cfCustomRounds"), customRound: $("#cfCustomRound"),
+  shutdownAfter: $("#cfShutdownAfter"),
   stop: $("#cfStop"), balance: $("#cfBalance"), balanceNote: $("#cfBalanceNote"), topBalance: $("#coinTopBalance"),
   lastGain: $("#cfLastGain"), lastGainNote: $("#cfLastGainNote"), totalRounds: $("#cfTotalRounds"),
   lastRunNote: $("#cfLastRunNote"), history: $("#cfHistory"),
@@ -647,6 +648,10 @@ function renderCoinfarm() {
   cfDom.customRound.classList.toggle("is-invalid", customInvalid);
   cfDom.customRound.classList.toggle("is-disabled", busy);
   cfDom.customRounds.disabled = busy;
+  if (activeCoin && active.payload && typeof active.payload.shutdown_after === "boolean") {
+    cfDom.shutdownAfter.checked = active.payload.shutdown_after;
+  }
+  cfDom.shutdownAfter.disabled = busy;
   cfDom.start.disabled = busy || selectedRounds === null;
   cfDom.startLabel.textContent = customInvalid ? "请输入 1–500 的整数轮数" : activeCoin ? "金币工坊执行中…" : busy ? "设备任务占用中…" : "开始刷金币";
   const stopping = activeCoin && active.status === "cancel_requested";
@@ -1093,10 +1098,11 @@ async function requestCoinfarmStart() {
     return;
   }
   cfDom.start.disabled = true;
+  const shutdownAfter = !!cfDom.shutdownAfter.checked;
   const msg = selectedRounds === 0
-    ? "金币工坊已开始：将连续种植、开战、划屏收金币并自动重开，直到你点安全停止。"
-    : `金币工坊已开始：计划自动完成 ${selectedRounds} 轮，结束后自动回到功夫世界地图。`;
-  await submitTask("/api/coinfarm/run", { rounds: selectedRounds }, msg);
+    ? `金币工坊已开始：将连续种植、开战、划屏收金币并自动重开，直到你点安全停止。${shutdownAfter ? "安全停止回地图后将关闭游戏和MuMu模拟器。" : ""}`
+    : `金币工坊已开始：计划自动完成 ${selectedRounds} 轮，结束后自动回到功夫世界地图。${shutdownAfter ? `随后关闭游戏和MuMu模拟器。` : ""}`;
+  await submitTask("/api/coinfarm/run", { rounds: selectedRounds, shutdown_after: shutdownAfter }, msg);
 }
 
 async function requestCoinfarmCancel() {

@@ -79,6 +79,8 @@ class HttpApiTest(unittest.TestCase):
         for token in ('data-rounds="10"', 'data-rounds="20"', 'data-rounds="50"', 'id="cfCustomRounds"',
                       'min="1" max="500"', 'data-rounds="0"', "连续刷"):
             self.assertIn(token, html)
+        self.assertIn('id="cfShutdownAfter"', html)
+        self.assertIn("刷完金币后关闭游戏和MuMu模拟器", html)
         for removed in ('data-rounds="1"', 'data-rounds="3"', 'data-rounds="5"'):
             self.assertNotIn(removed, html)
         for token in ('id="btnClaim"', "一键领取已完成", "不看广告"):
@@ -97,6 +99,8 @@ class HttpApiTest(unittest.TestCase):
         self.assertIn("function formatElapsed", app_js)
         self.assertIn('class="cf-duration"', app_js)
         self.assertNotIn("cfSteps", app_js)
+        for token in ("shutdownAfter", "shutdown_after: shutdownAfter", "被探险计划抢占时不会关闭设备"):
+            self.assertIn(token, app_js if token != "被探险计划抢占时不会关闭设备" else html)
         for token in ("renderFriendLike", "requestFriendLike", "/api/friend-like/run", "按钮由金色变灰", "好友一键点赞并回主页"):
             self.assertIn(token, app_js)
         # 启动/接管游戏必须有持续可见的界面反馈，不能只靠瞬时toast且被旧金币任务视图遮住。
@@ -212,6 +216,15 @@ class HttpApiTest(unittest.TestCase):
             task = json.loads(raw)["task"]
             self.assertEqual((task["feature"], task["action"], task["payload"]), ("coinfarm", "run", {"rounds": good}))
             self.request(f"/api/tasks/{task['id']}/cancel", "POST", {})
+        # 新增可选关机：显式true才写入，默认旧客户端 payload 不变。
+        st, _, raw = self.request("/api/coinfarm/run", "POST", {"rounds": 80, "shutdown_after": True})
+        self.assertEqual(st, 202, raw)
+        task = json.loads(raw)["task"]
+        self.assertEqual(task["payload"], {"rounds": 80, "shutdown_after": True})
+        self.request(f"/api/tasks/{task['id']}/cancel", "POST", {})
+        for bad in (1, 0, "true", None, []):
+            st, _, raw = self.request("/api/coinfarm/run", "POST", {"rounds": 10, "shutdown_after": bad})
+            self.assertEqual(st, 400, (bad, raw))
         # 没有启动 worker 的测试绝不会触碰真实设备。
 
     def test_claim_rewards_enqueues_only(self):
