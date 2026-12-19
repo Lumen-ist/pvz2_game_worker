@@ -791,6 +791,18 @@ class AppService:
         try:
             rt.progress(2, "连接 MuMu 并检查游戏画面")
             ctx.ensure_device()
+            ctx.should_stop = lambda: self.store.is_cancel_requested(tid)
+            # 复现：刷完关机后再次直接点“开始刷金币”，ensure_device只把MuMu拉到
+            # 安卓桌面，PvZ进程并不存在；金币控制器假定已在游戏地图/选卡页，最终
+            # 报“读不到星系绿点”。这里在进程未运行时复用OpenGame打开并等到稳定主页。
+            pkg = self.config["game"]["package"]
+            if not str(ctx.adb.pidof(pkg) or "").strip():
+                rt.log("检测到PvZ游戏进程未运行：先自动启动游戏并接管到稳定主页，再开始金币工坊。")
+                rt.progress(3, "PvZ未运行：自动启动游戏到稳定主页")
+                from .modules.open_game import OpenGame
+                if not OpenGame(ctx).run():
+                    raise StepError("PvZ未运行且OpenGame未能启动到稳定主页；未开始刷金币")
+                rt.log("PvZ已启动并到达稳定主页；现在开始金币工坊定位与刷币。", level="success")
             controller = CoinfarmController(
                 ctx, self.config, log=rt.log,
                 should_stop=lambda: self.store.is_cancel_requested(tid),

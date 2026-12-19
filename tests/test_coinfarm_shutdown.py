@@ -22,9 +22,12 @@ class CoinfarmShutdownOptionTest(unittest.TestCase):
         self.svc = AppService(db_path=os.path.join(self.root, "t.db"), start_worker=False, logger=lambda m: None)
         self.addCleanup(self.svc.close)
         self.store = self.svc.store
-        self.svc._make_ctx = lambda rt: types.SimpleNamespace(ensure_device=lambda: None)
+        self.pidof = mock.Mock(return_value="1234")
+        self.ctx = types.SimpleNamespace(
+            ensure_device=lambda: None, adb=types.SimpleNamespace(pidof=self.pidof), should_stop=None)
+        self.svc._make_ctx = lambda rt: self.ctx
 
-    def run_fake(self, payload, outcome, *, preempt=False, shutdown_ok=True):
+    def run_fake(self, payload, outcome, *, preempt=False, shutdown_ok=True, pidof="1234", open_ok=True):
         task = self.store.create_task("coinfarm", "run", payload)
         if preempt:
             task = self.store.claim_next_task()
@@ -32,14 +35,25 @@ class CoinfarmShutdownOptionTest(unittest.TestCase):
         rt = TaskRuntime(self.store, task, logger=lambda m: None)
         result = {"rounds": [], "coin_balance_before": 1000, "coin_balance_after": 2000, "coins_gained": 1000}
         result.update(outcome)
+        self.order = []
+        order = self.order
         class FakeController:
             def __init__(self, ctx, cfg, **kwargs):
                 self.kwargs = kwargs
             def run(self, rounds):
+                order.append("controller")
                 return copy.deepcopy(result)
+        class FakeOpenGame:
+            def __init__(self, ctx):
+                self.ctx = ctx
+            def run(self):
+                order.append("open_game")
+                return open_ok
+        self.pidof.return_value = pidof
         stop_mock = mock.Mock(return_value={"ok": True, "package": "pkg"})
         power_mock = mock.Mock(return_value={"ok": shutdown_ok, "error": "" if shutdown_ok else "simulated reject"})
         with mock.patch("pvz2.coinfarm.controller.CoinfarmController", FakeController), \
+                mock.patch("pvz2.modules.open_game.OpenGame", FakeOpenGame), \
                 mock.patch("pvz2.device_power.stop_game", stop_mock), \
                 mock.patch("pvz2.device_power.shutdown_mumu", power_mock):
             got = self.svc._run_coinfarm(task, rt)
@@ -101,6 +115,30 @@ class CoinfarmShutdownOptionTest(unittest.TestCase):
         latest = self.store.latest_coinfarm_run()
         self.assertEqual((latest["status"], latest["rounds_completed"], latest["coins_gained"]), ("completed", 80, 1000))
         self.assertFalse(latest["data"]["auto_shutdown"]["ok"])
+
+    def test_game_not_running_opens_pvz_to_home_before_starting_coinfarm(self):
+        got, stop, power = self.run_fake({"rounds": 1}, {"completed_rounds": 1, "stopped_by_user": False},
+                                        pidof="\n")
+        self.assertEqual(self.order, ["open_game", "controller"], "先启动游戏到主页，再开始金币控制器")
+        self.assertEqual(got["completed_rounds"], 1)
+        self.assertEqual(stop.call_count, 0, "未勾选关机时只负责启动和刷币")
+        task = self.store.get_task(self.store.latest_coinfarm_run()["task_id"], with_events=True)
+        messages = [e["message"] for e in task["events"]]
+        self.assertTrue(any("PvZ游戏进程未运行" in m for m in messages))
+        self.assertTrue(any("PvZ已启动并到达稳定主页" in m for m in messages))
+
+    def test_game_running_uses_direct_path_without_open_game(self):
+        got, _, _ = self.run_fake({"rounds": 1}, {"completed_rounds": 1, "stopped_by_user": False}, pidof="4321")
+        self.assertEqual(self.order, ["controller"], "已有游戏进程时保持原快路径")
+        self.assertTrue(self.pidof.called)
+
+    def test_open_game_failure_stops_before_controller_and_marks_run_failed(self):
+        with self.assertRaises(Exception) as cm:
+            self.run_fake({"rounds": 1}, {"completed_rounds": 1}, pidof="", open_ok=False)
+        self.assertIn("未能启动到稳定主页", str(cm.exception))
+        self.assertEqual(self.order, ["open_game"], "启动失败不得继续控制器点击")
+        latest = self.store.latest_coinfarm_run()
+        self.assertEqual((latest["status"], latest["rounds_completed"]), ("failed", 0))
 
 
 if __name__ == "__main__":

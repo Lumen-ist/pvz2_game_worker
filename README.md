@@ -58,6 +58,8 @@ python -m pvz2.server --port 8765
 > **2026-12-18 13:20 金币工坊新增“刷完关闭游戏和MuMu”选项并启动80轮**：前端循环次数下可勾选；API接受`shutdown_after:true/false`并随任务落账。仅指定轮数全部完成或连续模式安全手动停止后先停游戏再官方shutdown；失败、提前停止、被探险抢占不关，续跑末段继承关机选项。新增6项专项测试，全量126→**132项通过**。后台已重启（PID25556），正式任务`dace43e9ccb5` payload=`{"rounds":80,"shutdown_after":true}`，已确认running并进入第1轮；80轮完成后自动关机，启动时尚未完成。详见 [金币刷完关机选项.md](docs/金币刷完关机选项.md)。
 >
 > **2026-12-19 14:01 修复启动慢且不进PvZ**：本次先遇MuMu管理器显示运行但ADB长期offline，旧守卫盲等183.8秒未到OpenGame；官方control restart后9秒恢复。随后发现恢复后的游戏弹“检测到新设备登录，请先绑定设备”，旧启动器仍重复点背景开始游戏。现ADB离线30秒自动官方restart一次；新增真实bind_device_title模板，遇到安全绑定提示第一帧即停、零点击并说明需手动绑定；title三击无效熔断；取消任务立即停。实机验证任务`46c27bf9eb8c`19秒成功到稳定主页（新PID15124、无活动任务）。新增4项测试，全量132→**136项通过**。详见 [启动慢与绑定设备弹窗处理_20261219.md](docs/启动慢与绑定设备弹窗处理_20261219.md)。
+>
+> **2026-12-19 19:24 修复刷金币前不打开PvZ**：任务`3799a547ef60`在MuMu已拉起但PvZ进程不存在时直接进入金币控制器，失败读不到星系。现在`_run_coinfarm`先检查`pidof`：未运行则复用OpenGame到稳定主页后才开始刷币；已有进程保持直启快路径，OpenGame失败/取消不继续。实机现场确认pidof为空、ADB在线。新增3项测试，全量136→**139项通过**。详见 [金币入口自动打开PvZ.md](docs/金币入口自动打开PvZ.md)。
 
 ## 当前进度
 
@@ -155,7 +157,7 @@ pvz2/app.py                   AppService 装配、业务 handler、总览读模�
 pvz2/server.py                纯标准库本地 HTTP API + 静态文件
 web/index.html styles.css app.js   花园事务台前端
 run_web.bat                   一键启动网页服务
-tests/                        vision/store/runtime/API 离线回归（136项：新增启动离线restart/绑定设备阻断/标题熔断/立即取消4项；另有金币23+关机选项6、签到13、探险收尾9、自动规划8、好友点赞10、探险次数OCR/持久化8、日志保留8、后台子进程隐藏4、可见窗口/动态端口等）
+tests/                        vision/store/runtime/API 离线回归（139项：新增金币前自动OpenGame3项；另有启动离线/绑定设备/熔断/取消4、金币23+关机选项6、签到13、探险收尾9、自动规划8、好友点赞10、探险次数8、日志保留8等）
 tools/test_popup_guard.py     弹窗守卫回归；tools/selftest.py 旧分类自测
 tools/make_coinfarm_templates.py / build_coinfarm_ocr.py  金币实机锚点/OCR模板生成
 docs/金币工坊.md              18世界顺序/坐标、全自动前置、选卡证据、时序、完整验证账本与安全边界
@@ -178,6 +180,7 @@ docs/探险次数实屏回读修复.md      本地少算1次根因、真实字�
 docs/探险运行账本与实屏对账.md    显示余1却校验0的双账不一致、旧runs按实屏关闭/步骤释放/防御性预留与生产核对
 docs/金币刷完关机选项.md          金币刷完后可选关闭游戏/MuMu、正常完成/连续停止/抢占/失败边界、续跑继承与6项测试
 docs/启动慢与绑定设备弹窗处理_20261219.md  ADB离线卡死证据/官方restart自动恢复、绑定设备安全阻断零点击停手、标题三击熔断与恢复结果
+docs/金币入口自动打开PvZ.md        金币启动先检查PvZ进程，未运行调用OpenGame到稳定主页；已运行快路径、失败不继续与3项测试
 ```
 
 ## 旧 CLI 与迁移说明
@@ -205,7 +208,7 @@ docs/启动慢与绑定设备弹窗处理_20261219.md  ADB离线卡死证据/官
 ## 测试
 
 ```powershell
-python -m unittest discover -s tests -v   # 136 项，含启动离线/绑定设备/熔断/取消4、金币23+关机选项6、签到13、探险收尾9、自动规划8、好友点赞10、探险次数/账本对账8、日志保留8等
+python -m unittest discover -s tests -v   # 139 项，含金币前自动OpenGame3、启动离线/绑定设备/熔断/取消4、金币23+关机选项6、签到13、探险收尾9、自动规划8、好友点赞10、探险次数/账本对账8、日志保留8等
 python tools/test_popup_guard.py           # 金色关闭控件与弹窗安全
 python tools/selftest.py                   # 旧分类模板兼容
 ```
