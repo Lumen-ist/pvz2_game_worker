@@ -39,13 +39,19 @@ def classify(matcher, gray, threshold: float, rgb=None, evidence: dict | None = 
         state = "popup_adcard" if s_ad >= threshold else "popup_generic"
         return state, score
 
-    # 2) 页面型状态
+    # 2) 阻断型安全提示：必须在标题页之前识别。“绑定设备”是绿色标题条+白字，
+    # 出现时后面的开始游戏按钮仍能被title模板命中，不能把它当普通标题页重复点。
+    bind_score, _ = matcher.match(gray, "bind_device_title")
+    if bind_score >= threshold:
+        return "bind_device", bind_score
+
+    # 3) 页面型状态
     for state, tpl in (("login", "login_btn"), ("title", "start_btn")):
         score, _ = matcher.match(gray, tpl)
         if score >= threshold:
             return state, score
 
-    # 3) 功能面板：必须在 home 之前判，否则小弹窗会被误认为主界面
+    # 4) 功能面板：必须在 home 之前判，否则小弹窗会被误认为主界面
     for anchor in PANEL_ANCHORS:
         score, _ = matcher.match(gray, anchor)
         if score >= threshold:
@@ -55,7 +61,7 @@ def classify(matcher, gray, threshold: float, rgb=None, evidence: dict | None = 
     if score >= threshold:
         return "home", score
 
-    # 4) 全黑 = 开场动画 / 加载
+    # 5) 全黑 = 开场动画 / 加载
     if float(gray.mean()) < 30.0:
         return "splash", 0.0
     return "unknown", 0.0

@@ -564,6 +564,7 @@ class AppService:
 
         rt.progress(10, "连接 MuMu 并启动/接管游戏")
         ctx = self._make_ctx(rt)
+        ctx.should_stop = lambda: self.store.is_cancel_requested(task["id"])
         ctx.ensure_device()
         rt.progress(25, "打开游戏到稳定主界面")
         ok = OpenGame(ctx).run()

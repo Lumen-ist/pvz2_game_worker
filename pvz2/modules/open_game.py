@@ -19,6 +19,7 @@ import time
 import numpy as np
 
 from ..errors import StepError
+from ..framework.runtime import TaskCancelled
 from ..module import Module, register
 from ..popups import dismiss
 from ..states import classify
@@ -103,9 +104,14 @@ class OpenGame(Module):
         orientation_logged = False
         last_tap_state = None
         last_tap_at = 0.0
+        title_taps = 0
+        should_stop = getattr(ctx, "should_stop", None)
 
         while True:
             now = time.monotonic()
+            if callable(should_stop) and should_stop():
+                ctx.save_shot("open_game_cancelled")
+                raise TaskCancelled("启动/接管收到取消请求；已在当前步骤停止，不再点击游戏。")
             if now - start > ctx.timing["deadline"]:
                 raise StepError(
                     f"超时 {ctx.timing['deadline']}s 未到达稳定主界面"
@@ -132,6 +138,19 @@ class OpenGame(Module):
             if state != last_state:
                 ctx.log(f"[{now - start:5.1f}s] 状态 = {state}  (score={score:.2f})")
                 last_state = state
+            if state != "title":
+                title_taps = 0
+
+            # 账号安全阻断：画面仍有标题页的开始按钮，但被“绑定设备”安全提示遮住。
+            # 旧逻辑因此一直识别为title并重复点开始按钮。这里只识别并停下，不点
+            # 确定/绑定设备/开始游戏，不尝试绕过账号验证。
+            if state == "bind_device":
+                shot = ctx.save_shot("open_game_bind_device_required")
+                raise StepError(
+                    "游戏提示“检测到您当前在新设备登录，请先点击主界面的绑定设备重新绑定之后再开始游戏”。"
+                    "这是账号安全验证，程序不会自动点击绑定或绕过；已停止，未继续点【开始游戏】。"
+                    f"请你在MuMu里手动完成绑定设备后重试。截图：{shot}"
+                )
 
             # ---------------------------------------------------------- 弹窗
             if state.startswith("popup"):
@@ -208,7 +227,14 @@ class OpenGame(Module):
                 if last_tap_state == "title" and now - last_tap_at < action_retry:
                     time.sleep(poll)
                     continue
+                if title_taps >= 3:
+                    shot = ctx.save_shot("open_game_title_stuck")
+                    raise StepError(
+                        f"已点击【开始游戏】{title_taps}次仍停在标题页，可能被未识别的新提示/网络/版本更新遮挡；"
+                        f"为避免重复点击已停止。请查看当前MuMu画面，处理后在控制台重试。截图：{shot}"
+                    )
                 ctx.tap_key("start_game", "【开始游戏】")
+                title_taps += 1
                 last_tap_state = "title"
                 last_tap_at = time.monotonic()
                 time.sleep(action_settle)

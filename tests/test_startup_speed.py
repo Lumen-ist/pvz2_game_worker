@@ -13,7 +13,10 @@ import numpy as np
 from pvz2.context import Context
 from pvz2.errors import StepError
 from pvz2.modules.open_game import OpenGame
+from pvz2.framework.runtime import TaskCancelled
+from pvz2.states import classify
 from pvz2.vision import raw_screencap_to_rgb
+from pvz2.vision import Matcher, load_rgb, rgb_to_gray
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -255,6 +258,93 @@ class OpenGameFastLoopTest(unittest.TestCase):
         self.assertEqual(len(calls), 1)
         self.assertIs(calls[0][0], control)
         self.assertEqual(calls[0][1], 0.8)
+
+    def test_real_bind_device_dialog_is_detected_before_title_and_stops_without_clicks(self):
+        with open(os.path.join(ROOT, "config.json"), encoding="utf-8") as f:
+            cfg = json.load(f)
+        matcher = Matcher(os.path.join(ROOT, "assets", "templates"), cfg["templates"])
+        rgb = load_rgb(os.path.join(ROOT, "refs", "startup", "bind_device_required_20261219.png"))
+        state, score = classify(matcher, rgb_to_gray(rgb), 0.75, rgb=rgb)
+        self.assertEqual(state, "bind_device")
+        self.assertGreater(score, 0.9)
+        ctx = FakeOpenCtx()
+        ctx.cfg["templates"] = cfg["templates"]
+        ctx.matcher = matcher
+        ctx.gray = rgb_to_gray(rgb)
+        ctx.rgb = lambda: rgb
+        ctx.save_shot = lambda tag: tag + ".png"
+        FakeClock.now = 300.0
+        with mock.patch("pvz2.modules.open_game.time", FakeClock):
+            with self.assertRaises(StepError) as cm:
+                OpenGame(ctx)._reach_home()
+        self.assertIn("绑定设备", str(cm.exception))
+        self.assertIn("不会自动点击绑定", str(cm.exception))
+        self.assertEqual(ctx.taps, [], "安全阻断画面绝不能点确定、绑定或背后的开始游戏")
+        self.assertEqual(ctx.clicks, 0)
+        self.assertLess(FakeClock.now - 300.0, 2.0, "应第一帧立即识别停手，而不是等到超时")
+
+    def test_title_with_unrecognized_blocker_stops_after_three_clicks(self):
+        ctx = FakeOpenCtx()
+        ctx.save_shot = lambda tag: tag + ".png"
+        FakeClock.now = 400.0
+        with mock.patch("pvz2.modules.open_game.time", FakeClock), \
+                mock.patch("pvz2.modules.open_game.classify", return_value=("title", 0.99)):
+            with self.assertRaises(StepError) as cm:
+                OpenGame(ctx)._reach_home()
+        self.assertEqual(ctx.taps, ["start_game", "start_game", "start_game"])
+        self.assertIn("3次仍停在标题页", str(cm.exception))
+        self.assertIn("未识别的新提示", str(cm.exception))
+
+    def test_cancel_request_stops_open_game_loop_without_more_clicks(self):
+        ctx = FakeOpenCtx()
+        ctx.save_shot = lambda tag: tag + ".png"
+        ctx.should_stop = lambda: True
+        with mock.patch("pvz2.modules.open_game.time", FakeClock):
+            with self.assertRaises(TaskCancelled):
+                OpenGame(ctx)._reach_home()
+        self.assertEqual(ctx.taps, [])
+        self.assertEqual(ctx.clicks, 0)
+
+
+class WedgedMuMuRecoveryTest(unittest.TestCase):
+    def test_adb_offline_with_manager_started_triggers_one_official_restart_then_recovers(self):
+        class StuckAdb(FakeAdb):
+            def __init__(self):
+                super().__init__(online=False, boot=True)
+                self.recovered = False
+                self.restarts = []
+            def connect(self, addr):
+                self.calls.append(("connect", addr))
+                if self.recovered:
+                    self.online = True
+                    return "connected"
+                return "failed to connect"
+        adb = StuckAdb()
+        ctx = bare_context(adb)
+        ctx.cfg["mumu"].update({"offline_restart_after_seconds": 30, "manager_timeout_seconds": 7,
+                                "launch_probe_timeout_seconds": 90})
+        ctx.timing["boot_timeout"] = 90
+        ctx._adb_tcp_reachable = lambda: True
+        ctx._verify_ready_resolution = mock.Mock()
+        ctx.mumu_info = lambda: {"is_process_started": True, "is_android_started": True,
+                                 "adb_port": 16384, "player_state": "start_finished"}
+        def mumu_cli(args, timeout):
+            adb.restarts.append(list(args))
+            if "restart" in args:
+                adb.recovered = True
+                return types.SimpleNamespace(returncode=0, stdout=b'{"errcode":0}', stderr=b"")
+            return types.SimpleNamespace(returncode=0, stdout=b"{}", stderr=b"")
+        ctx._mumu_cli = mumu_cli
+        FakeClock.now = 1000.0
+        with mock.patch("pvz2.context.time", FakeClock):
+            ctx.ensure_device()
+        self.assertEqual(adb.restarts, [["control", "-v", "0", "restart"]])
+        self.assertTrue(ctx.device_startup["offline_recovery_restart"])
+        self.assertTrue(adb.online)
+        self.assertTrue(any(c == ("connect", "127.0.0.1:16384") for c in adb.calls))
+        self.assertGreaterEqual(FakeClock.now - 1000.0, 30.0)
+        self.assertLess(FakeClock.now - 1000.0, 60.0, "自动恢复后不应盲等满180秒")
+        ctx._verify_ready_resolution.assert_called_once()
 
 
 if __name__ == "__main__":

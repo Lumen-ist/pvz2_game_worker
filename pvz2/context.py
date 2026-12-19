@@ -193,6 +193,9 @@ class Context:
         connected = attached
         require_new_visible = bool(headless_only and (launched or launched_process is not None))
         last_info_poll = 0.0
+        restart_attempted = False
+        restart_accepted = False
+        offline_recovery_after = float(self.cfg["mumu"].get("offline_restart_after_seconds", 30))
         while time.monotonic() < min(deadline, probe_deadline):
             now = time.monotonic()
             if require_new_visible:
@@ -236,10 +239,30 @@ class Context:
                         "mode": mode,
                         "called_launcher": launched or launched_process is not None,
                         "adb_serial": addr, "visible_restart": headless_only,
+                        "offline_recovery_restart": restart_accepted,
                         "seconds": round(time.monotonic() - started, 2),
                     }
                     self._verify_ready_resolution()
                     return
+                # 2026-12-19实机：MuMuManager已报可见实例/Android started，端口也开着，
+                # 但adb一直offline；盲等会卡满180秒且OpenGame根本不会被执行。
+                # 给正常冷启动留30秒；若管理器确认已运行却仍离线，官方restart仅恢复一次，
+                # 随后继续正常连接/引导/分辨率校验，不直接跳过等待。
+                manager_claims_started = bool(info and info.get("is_process_started") and info.get("is_android_started"))
+                if (not connected and not require_new_visible and manager_claims_started
+                        and not restart_attempted and now - wait_started >= offline_recovery_after):
+                    restart_attempted = True
+                    self.log(f"  ⚠ MuMu管理器已显示启动，但ADB持续约{now - wait_started:.0f}s处于offline；"
+                             "调用官方 control restart 恢复一次（非强杀） ...")
+                    rr = self._mumu_cli(["control", "-v", str(self.cfg["mumu"].get("index", 0)), "restart"],
+                                        timeout=max(10.0, float(self.cfg["mumu"].get("manager_timeout_seconds", 7))))
+                    restart_accepted = bool(rr is not None and rr.returncode == 0)
+                    info = {}
+                    connected = False
+                    if restart_accepted:
+                        self.log("  ↻ MuMu官方restart已接受，重新等待ADB上线与Android引导 ...")
+                    else:
+                        self.log("  ⚠ MuMu官方restart未接受，将继续原有有限等待（不无限重启）")
             else:
                 if launched_process is not None and launched_process.poll() is not None:
                     code = launched_process.returncode
@@ -263,6 +286,7 @@ class Context:
         self.device_startup = {"mode": "restarted_visible_from_headless" if headless_only else
                               ("already_running_attached" if attached else ("started_by_system" if launched else "gui_fallback")),
                                "adb_serial": addr, "visible_restart": headless_only,
+                               "offline_recovery_restart": restart_accepted,
                                "seconds": round(time.monotonic() - started, 2)}
         self._verify_ready_resolution()
 

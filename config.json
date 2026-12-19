@@ -9,7 +9,8 @@
     "adb_port": 16384,
     "manager_timeout_seconds": 7,
     "launch_probe_timeout_seconds": 90,
-    "launch_failure_grace_seconds": 3
+    "launch_failure_grace_seconds": 3,
+    "offline_restart_after_seconds": 30
   },
   "game": {
     "package": "com.popcap.pvz2cthdbk",
@@ -184,6 +185,7 @@
     "friend_close_x": {"file": "friend_close_x.png", "roi": [1450, 60, 1700, 230]},
     "arena_anchor":   {"file": "arena_anchor.png",   "roi": [940, 540, 1260, 720]},
     "arena_courtyard": {"file": "arena_courtyard.png", "roi": [1030, 800, 1290, 910]},
-    "cy_anchor":      {"file": "cy_anchor.png",      "roi": [780, 30, 1320, 230]}
+    "cy_anchor":      {"file": "cy_anchor.png",      "roi": [780, 30, 1320, 230]},
+    "bind_device_title": {"file": "bind_device_title.png", "roi": [700, 280, 1220, 470]}
   }
 }
