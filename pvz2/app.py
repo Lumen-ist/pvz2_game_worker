@@ -307,13 +307,19 @@ class AppService:
             if plan["status"] in ("active", "paused") and due_runs:
                 claim_result = self._run_adventure_claim(dict(task, payload={}), rt)
                 result["claim_result"] = {k: claim_result.get(k) for k in ("claimed_ids", "reconciled_ids", "skipped_ids", "ad_watched")}
+                # _run_adventure_claim在成功后会立即把已终态的计划run对账关闭，
+                # 因此不能用下面“仍active的run”统计本次实际领取；以它返回的事实清单为准。
+                result["claimed"] = list(claim_result.get("claimed_ids") or [])
+                result["reconciled"] = list(claim_result.get("reconciled_ids") or [])
                 states = self.store.adventure_state_map()
                 for r in self.store.active_adventure_runs(plan_id):
-                    if r["status"] in ("due", "claiming") and states.get(r["item_id"], {}).get("status") == "available":
+                    if r["status"] in ("due", "claiming") and states.get(r["item_id"], {}).get("status") in ("available", "exhausted"):
                         details = dict(r.get("details") or {})
-                        details["claim"] = "confirmed_available_after_claim_cycle"
+                        details["claim"] = "confirmed_received_terminal_state_after_claim_cycle"
+                        details["terminal_screen_status"] = states[r["item_id"]]["status"]
                         self.store.update_adventure_run(r["id"], status="claimed", claimed_at=now_iso(), finished_at=now_iso(), details=details)
-                        result["claimed"].append(r["item_id"])
+                        if r["item_id"] not in result["claimed"]:
+                            result["claimed"].append(r["item_id"])
             rt.progress(50, "探险周期：核对空闲小队并动态续排")
             still_due = [r for r in self.store.active_adventure_runs(plan_id) if r["status"] in ("due", "claiming") or
                          (r["status"] == "exploring" and (parse_time(r["due_at"]) or datetime.now().astimezone()) <= datetime.now().astimezone())]
@@ -366,7 +372,8 @@ class AppService:
                 self.store.set_adventure_plan_status("completed", plan_id=plan_id)
                 self.store.set_planner_state(phase="completed", next_wake_at=None, pending_task_id=None,
                                               current_task_id=None, last_success_at=now.isoformat(timespec="seconds"),
-                                              last_result={"claimed": len(result["claimed"]), "started": len(result["started"])})
+                                              last_result={"claimed": len(result["claimed"]), "reconciled": len(result.get("reconciled", [])),
+                                                           "started": len(result["started"])})
                 result["plan_completed"] = True
                 rt.log("✅ 探险计划全部步骤已完成并领取完毕", level="success")
             elif still_due:
@@ -387,7 +394,8 @@ class AppService:
                 nxt = min(parse_time(r["due_at"]) for r in active_after)
                 self.store.set_planner_state(phase="waiting", next_wake_at=nxt.isoformat(timespec="seconds"),
                                               pending_task_id=None, current_task_id=None, last_success_at=now.isoformat(timespec="seconds"),
-                                              last_result={"claimed": len(result["claimed"]), "started": len(result["started"])})
+                                              last_result={"claimed": len(result["claimed"]), "reconciled": len(result.get("reconciled", [])),
+                                                           "started": len(result["started"])})
                 result["next_wake_at"] = nxt.isoformat(timespec="seconds")
                 rt.log(f"⏰ 下一唤醒：{nxt.isoformat(timespec='seconds')}（有{len(active_after)}条进行中）")
             elif plan_after and plan_after["status"] == "paused":
@@ -960,16 +968,19 @@ class AppService:
                     result["claimed"].append({**outcome, "local_state": local})
                     remaining_note = (f"实屏回读剩余次数{local.get('remaining_attempts')}" if local.get("remaining_attempts_source") == "screen_ocr"
                                       else f"实屏次数未读清，暂按本地扣减记{local.get('remaining_attempts')}（下次扫描纠正）")
-                    rt.log(f"已直接领取 {item_id} {outcome['title']}；本地写回 available、{remaining_note}、空闲小队{local.get('idle_squads')}，未观看广告",
+                    rt.log(f"已直接领取 {item_id} {outcome['title']}；本地写回终态 {local.get('status')}、{remaining_note}、空闲小队{local.get('idle_squads')}，未观看广告",
                            level="success", data={"item_id": item_id, "claimed": True})
-                elif outcome["outcome"] == "already_available":
+                elif outcome["outcome"] in ("already_available", "already_exhausted"):
+                    reason = ("预测到期但实屏已是紫色开始，可能已由用户在外部领取"
+                              if outcome["outcome"] == "already_available"
+                              else "预测到期但实屏显示探险次数耗尽，可能已由用户在外部领取最后一次")
                     local = self.store.mark_adventure_claimed(
                         item_id, source="claim_reconciled",
-                        evidence={"task_id": tid, "reason": "预测到期但实屏已是紫色开始，可能已由用户在外部领取"},
+                        evidence={"task_id": tid, "reason": reason},
                         observed_remaining_attempts=outcome.get("observed_remaining_attempts"),
                     )
                     result["reconciled"].append({**outcome, "local_state": local})
-                    rt.log(f"预测到期项 {item_id} 实屏已是可开始：可能已被外部领取；未重复点击，已按实屏剩余次数{local.get('remaining_attempts')}对账/释放小队",
+                    rt.log(f"预测到期项 {item_id} 实屏已是终态{outcome.get('observed_status')}：可能已被外部领取；未重复点击，已按实屏剩余次数{local.get('remaining_attempts')}对账/释放小队",
                            level="warning")
                 elif outcome["outcome"] == "not_ready_yet":
                     result["skipped"].append(outcome)

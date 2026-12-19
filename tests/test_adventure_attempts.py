@@ -110,10 +110,31 @@ class RealAttemptsPersistenceTest(unittest.TestCase):
     def test_no_ocr_falls_back_to_old_decrement_but_marks_source_unknown(self):
         self.store.mark_exploration_started("adv-039")
         result = self.store.mark_adventure_claimed("adv-039", observed_remaining_attempts=None)
-        self.assertEqual((result["remaining_attempts"], result["remaining_attempts_source"]), (1, "local_decrement_fallback"))
+        self.assertEqual((result["remaining_attempts"], result["remaining_attempts_source"], result["status"]), (1, "local_decrement_fallback", "available"))
         self.store.mark_exploration_started("adv-039")
         result2 = self.store.mark_adventure_claimed("adv-039", observed_remaining_attempts=None)
-        self.assertEqual((result2["remaining_attempts"], result2["remaining_attempts_source"]), (0, "local_decrement_fallback"))
+        self.assertEqual((result2["remaining_attempts"], result2["remaining_attempts_source"], result2["status"], result2["idle_squads"]), (0, "local_decrement_fallback", "exhausted", 4))
+        self.assertEqual((self.state()["status"], self.state()["remaining_attempts"]), ("exhausted", 0))
+        # 再次对账同一个已耗尽项目必须幂等：不重复释放小队。
+        again = self.store.mark_adventure_claimed("adv-039", observed_remaining_attempts=0)
+        self.assertFalse(again["changed"])
+        self.assertTrue(again["already_exhausted"])
+        self.assertEqual(int(self.store.get_meta("idle_squads")), 4)
+
+    def test_real_ocr_zero_after_final_claim_saves_exhausted_and_releases_once(self):
+        # 闪电芦苇最后一次：实屏已到“探险次数耗尽”，OCR语义值0。
+        with self.store._conn() as c:
+            c.execute("UPDATE adventure_states SET status='exploring',remaining_attempts=1 WHERE item_id='adv-009'")
+            c.execute("UPDATE app_state SET value='0' WHERE key='idle_squads'")
+        result = self.store.mark_adventure_claimed("adv-009", observed_remaining_attempts=0, evidence={"screen":"exhausted"})
+        self.assertEqual((result["status"], result["remaining_attempts"], result["remaining_attempts_source"], result["idle_squads"]),
+                         ("exhausted", 0, "screen_ocr", 1))
+        row = self.state("adv-009")
+        self.assertEqual((row["status"], row["remaining_attempts"]), ("exhausted", 0))
+        self.assertEqual(row["details"]["last_claimed_estimate"]["after_status"], "exhausted")
+        again = self.store.mark_adventure_claimed("adv-009", observed_remaining_attempts=0)
+        self.assertFalse(again["changed"])
+        self.assertEqual(int(self.store.get_meta("idle_squads")), 1)
 
     def test_scan_observation_updates_stale_zero_and_already_available_reconcile_can_fix_it(self):
         with self.store._conn() as c:

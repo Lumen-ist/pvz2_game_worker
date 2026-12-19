@@ -344,9 +344,10 @@ class Store:
 
     def mark_adventure_claimed(self, item_id: str, *, source="claim_verified", evidence=None,
                                observed_remaining_attempts: int | None = None) -> dict:
-        """实机确认完成探险已领奖后写回：可用、释放一支小队。
+        """实机确认完成探险已领奖后写回最终状态，并释放一支小队。
 
-        也用于预测命中但屏幕实际已是“可开始”的对账（可能已被用户在外部领取）。
+        有剩余次数→available；最后一次领完→exhausted（“探险次数耗尽”）。
+        也用于预测命中但屏幕实际已是available/exhausted的对账（可能已外部领取）。
         剩余次数优先用领取后同一实屏OCR值：跨日恢复次数后旧值-1可能是错的。
         只有OCR未读到才回退旧的本地减一；对已available且OCR值没变的情况幂等。
         """
@@ -361,22 +362,27 @@ class Store:
                 details = json.loads(old["details"] or "{}")
             except Exception:
                 details = {}
+            if old["status"] == "exhausted":
+                # 耗尽已释放过小队，重试对账必须幂等，不能重复让空闲小队+1。
+                return {"item_id": item_id, "changed": False, "already_available": False,
+                        "already_exhausted": True, "remaining_attempts": 0, "remaining_attempts_source": "already_terminal"}
             if old["status"] == "available":
                 if observed is not None and observed != old["remaining_attempts"]:
+                    final_status = "exhausted" if observed == 0 else "available"
                     details["last_claimed_estimate"] = {
-                        "at": ts, "after_status": "available", "remaining_attempts": observed,
+                        "at": ts, "after_status": final_status, "remaining_attempts": observed,
                         "remaining_attempts_source": "screen_ocr", "evidence": evidence or {}, "source": source,
                     }
                     c.execute(
-                        """UPDATE adventure_states SET status='available',remaining_attempts=?,observed_at=?,source=?,details=?
-                           WHERE item_id=?""", (observed, ts, source, _json(details), item_id),
+                        """UPDATE adventure_states SET status=?,remaining_attempts=?,observed_at=?,source=?,details=?
+                           WHERE item_id=?""", (final_status, observed, ts, source, _json(details), item_id),
                     )
                     c.execute(
                         "INSERT INTO app_state(key,value) VALUES('last_sync',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
                         (_json({"at": ts, "source": source}),),
                     )
                     return {"item_id": item_id, "changed": True, "already_available": True,
-                            "remaining_attempts": observed, "remaining_attempts_source": "screen_ocr"}
+                            "status": final_status, "remaining_attempts": observed, "remaining_attempts_source": "screen_ocr"}
                 return {"item_id": item_id, "changed": False, "already_available": True,
                         "remaining_attempts": old["remaining_attempts"]}
             if observed is not None:
@@ -392,15 +398,16 @@ class Store:
             total_n = int(total_row["value"]) if total_row else 4
             idle_row = c.execute("SELECT value FROM app_state WHERE key='idle_squads'").fetchone()
             idle = min(total_n, int(idle_row["value"]) + 1) if idle_row else 0
+            final_status = "exhausted" if attempts == 0 else "available"
             details["last_claimed_estimate"] = {
-                "at": ts, "after_status": "available", "remaining_attempts": attempts,
+                "at": ts, "after_status": final_status, "remaining_attempts": attempts,
                 "remaining_attempts_source": attempts_source,
                 "evidence": evidence or {}, "source": source,
             }
             c.execute(
-                """UPDATE adventure_states SET status='available',remaining_attempts=?,observed_at=?,source=?,details=?
+                """UPDATE adventure_states SET status=?,remaining_attempts=?,observed_at=?,source=?,details=?
                    WHERE item_id=?""",
-                (attempts, ts, source, _json(details), item_id),
+                (final_status, attempts, ts, source, _json(details), item_id),
             )
             c.execute("UPDATE app_state SET value=? WHERE key='idle_squads'", (str(idle),))
             c.execute(
@@ -408,7 +415,7 @@ class Store:
                 (_json({"at": ts, "source": source}),),
             )
         return {"item_id": item_id, "changed": True, "already_available": False,
-                "status": "available", "remaining_attempts": attempts, "idle_squads": idle,
+                "status": final_status, "remaining_attempts": attempts, "idle_squads": idle,
                 "remaining_attempts_source": attempts_source}
 
     # -------------------------------------------------------- adventure claims

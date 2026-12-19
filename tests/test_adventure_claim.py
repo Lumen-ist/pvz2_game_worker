@@ -12,7 +12,8 @@ from pvz2.adventure.reward_claim import build_claim_plan, claim_button, claim_co
 from pvz2.framework.store import Store
 from pvz2.app import AppService
 from pvz2.framework.runtime import TaskRuntime
-from pvz2.vision import Matcher, load_rgb
+from pvz2.context import Context
+from pvz2.vision import Matcher, load_rgb, rgb_to_gray
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 REF = os.path.join(ROOT, "refs")
@@ -136,6 +137,7 @@ class ClaimVisionAndExecutorTest(unittest.TestCase):
         class FakeUI:
             def __init__(self):
                 self.taps = []
+                self.guards = []
 
             def select_tab(self, tab):
                 self.tab = tab
@@ -151,6 +153,7 @@ class ClaimVisionAndExecutorTest(unittest.TestCase):
 
             def tap(self, x, y, why, check_guard=True):
                 self.taps.append((x, y, why))
+                self.guards.append(check_guard)
                 if stage["v"] == "banner":
                     case.assertEqual((round(x), round(y)), (1040, 615))
                     stage["v"] = "modal"
@@ -202,6 +205,104 @@ class ClaimVisionAndExecutorTest(unittest.TestCase):
         out = claim_completed_item(ctx, ui, self.catalog, "adv-002")
         self.assertEqual(out["outcome"], "already_available")
         self.assertFalse(out["clicked"])
+
+    def test_final_claim_turns_row_to_exhausted_and_is_accepted_as_success(self):
+        """2026-12-19真实故障：闪电芦苇最后一次领奖后变“探险次数耗尽”，旧逻辑误报失败。"""
+        with open(os.path.join(ROOT, "config.json"), encoding="utf-8") as f:
+            cfg = json.load(f)
+        matcher = Matcher(os.path.join(ROOT, "assets", "templates"), cfg["templates"])
+        def actual(name):
+            return load_rgb(os.path.join(REF, "adventure", name))
+        frames = {
+            "banner": actual("20261219_221205_adv_claim_adv-009_completed_banner.png"),
+            "modal": actual("20261219_221206_adv_claim_adv-009_modal.png"),
+            "after": actual("20261219_221217_adv_claim_adv-009_not_verified.png"),
+        }
+        stage = {"v": "banner"}
+        case = self
+        class FakeUI:
+            def __init__(self):
+                self.taps = []
+                self.guards = []
+            def select_tab(self, tab):
+                pass
+            def list_top(self):
+                pass
+            def list_bottom(self):
+                pass
+            def frame(self):
+                return frames[stage["v"]]
+            def tap(self, x, y, why, check_guard=True):
+                self.taps.append((x, y, why))
+                self.guards.append(check_guard)
+                if stage["v"] == "banner":
+                    case.assertAlmostEqual(x, 1040, delta=2)
+                    case.assertAlmostEqual(y, 855, delta=2)
+                    stage["v"] = "modal"
+                elif stage["v"] == "modal":
+                    case.assertAlmostEqual(x, 954, delta=2)
+                    case.assertAlmostEqual(y, 916, delta=2)
+                    stage["v"] = "after"
+                return True
+        ctx = types.SimpleNamespace(matcher=matcher, threshold=0.75, save_shot=lambda tag: tag + ".png")
+        ui = FakeUI()
+        with mock.patch("pvz2.adventure.reward_claim.time.sleep"):
+            out = claim_completed_item(ctx, ui, self.catalog, "adv-009")
+        self.assertEqual(out["outcome"], "claimed")
+        self.assertEqual(out["status_after"], "exhausted")
+        self.assertEqual(out["observed_remaining_attempts"], 0)
+        self.assertTrue(out["clicked"])
+        self.assertFalse(out["ad_watched"])
+        self.assertEqual(len(ui.taps), 2, "只点完成横幅与紫色【完成探险】，结束后不应再点次数+或其他控件")
+        self.assertEqual(ui.guards, [True, False], "完成按钮已由紫色形状严格验证，点击时显式豁免旧矩形黑名单")
+        self.assertEqual(stage["v"], "after")
+
+    def test_unexpected_discovery_layout_detects_moved_purple_complete_button(self):
+        with open(os.path.join(ROOT, "config.json"), encoding="utf-8") as f:
+            cfg = json.load(f)
+        modal = load_rgb(os.path.join(REF, "adventure", "20261219_222301_adv_claim_adv-023_modal_not_detected.png"))
+        got = claim_button(modal)
+        self.assertIsNotNone(got, "带绿色意外发现按钮的新布局，紫色完成探险移到右下仍必须识别")
+        self.assertAlmostEqual(got["x"], 1162.6, delta=1.0)
+        self.assertAlmostEqual(got["y"], 853.4, delta=1.0)
+        self.assertEqual((got["width"], got["height"]), (215, 64))
+        # 旧按钮仍正确，原始列表横幅/领取后面板不误识别。
+        old = claim_button(load_rgb(os.path.join(REF, "adventure", "20261219_221206_adv_claim_adv-009_modal.png")))
+        self.assertAlmostEqual(old["x"], 953.8, delta=1.0)
+        self.assertIsNone(claim_button(load_rgb(os.path.join(REF, "adventure", "20261219_222256_adv_claim_adv-023_completed_banner.png"))))
+        # 证明旧安全矩形会挡住新坐标，而严格检测后的显式豁免只放行这个真实按钮。
+        ctx = object.__new__(Context)
+        ctx.cfg = cfg
+        ctx.matcher = Matcher(os.path.join(ROOT, "assets", "templates"), cfg["templates"])
+        ctx.threshold = 0.75
+        ctx.blocklist = cfg["safety"]["blocklist"]
+        ctx.coords = cfg["coords"]
+        ctx.dry_run = False
+        ctx.log = lambda *a, **k: None
+        ctx.clicks = 0
+        ctx.refusals = []
+        ctx._gray = rgb_to_gray(modal)
+        tapped = []
+        ctx.adb = types.SimpleNamespace(tap=lambda x, y: tapped.append((x, y)))
+        ctx.find_ok = lambda name: ctx.matcher.match(ctx._gray, name)[0] >= ctx.threshold
+        self.assertFalse(ctx.tap_xy(got["x"], got["y"], "新旧坐标检查", check_guard=True))
+        self.assertEqual(tapped, [])
+        self.assertTrue(ctx.tap_xy(got["x"], got["y"], "已严格识别的紫色完成探险", check_guard=False))
+        self.assertEqual(tapped, [(1162, 853)])
+
+    def test_predicted_due_row_already_exhausted_reconciles_without_click(self):
+        with open(os.path.join(ROOT, "config.json"), encoding="utf-8") as f:
+            cfg = json.load(f)
+        matcher = Matcher(os.path.join(ROOT, "assets", "templates"), cfg["templates"])
+        rgb = load_rgb(os.path.join(REF, "adventure", "20261219_221217_adv_claim_adv-009_not_verified.png"))
+        ui = types.SimpleNamespace(select_tab=lambda t: None, list_top=lambda: None, list_bottom=lambda: None,
+                                   frame=lambda: rgb, tap=lambda *a, **k: self.fail("耗尽终态不能再点击"))
+        ctx = types.SimpleNamespace(matcher=matcher, threshold=0.75, save_shot=lambda tag: tag + ".png")
+        out = claim_completed_item(ctx, ui, self.catalog, "adv-009")
+        self.assertEqual(out["outcome"], "already_exhausted")
+        self.assertFalse(out["clicked"])
+        self.assertEqual(out["observed_status"], "exhausted")
+        self.assertEqual(out["observed_remaining_attempts"], 0)
 
 
 class ClaimStatePersistenceTest(unittest.TestCase):

@@ -253,6 +253,39 @@ class PlannerExecutionTest(unittest.TestCase):
         self.assertEqual(self.store.get_planner_state()["phase"], "needs_attention")
         self.assertTrue(r3["power"]["mumu_shutdown"]["ok"])
 
+    def test_final_claim_exhaustion_is_success_and_next_items_and_planned_batch_continue(self):
+        # 复现12-19：只空闲2队、闪电芦苇只剩最后1次；它领完后变exhausted，旧代码报错
+        # 导致后面的卷心菜不领、待命磁力菇也不派出。
+        with self.store._conn() as c:
+            c.execute("UPDATE adventure_states SET status='available',remaining_attempts=1,source='test' WHERE item_id='adv-009'")
+        self.store.set_meta("idle_squads", "2")
+        plan = self.svc.adventure_plan_save([
+            {"item_id": "adv-009", "priority": 1}, {"item_id": "adv-002", "priority": 1},
+            {"item_id": "adv-016", "priority": 1},
+        ])
+        self.svc.adventure_plan_action("start", plan["id"])
+        task, rt = self.make_task()
+        r1 = self.svc._run_adventure_plan_cycle(task, rt)
+        self.assertEqual([x["item_id"] for x in r1["started"]], ["adv-009", "adv-002"])
+        self.assertEqual(self.store.get_meta("idle_squads"), "0")
+        self.assertIn("adv-016", [s["item_id"] for s in self.store.list_adventure_plan_steps(plan["id"], "planned")])
+        now = datetime.now().astimezone()
+        for r in self.store.active_adventure_runs():
+            self.store.update_adventure_run(r["id"], due_at=(now - timedelta(seconds=30)).isoformat(timespec="seconds"), status="due")
+        task2, rt2 = self.make_task()
+        r2 = self.svc._run_adventure_plan_cycle(task2, rt2)
+        self.assertEqual(set(r2["claimed"]), {"adv-009", "adv-002"}, "闪电芦苇最终次数耗尽也必须记为成功领取，然后继续处理下一项")
+        final = self.store.adventure_state_map()["adv-009"]
+        self.assertEqual((final["status"], final["remaining_attempts"]), ("exhausted", 0))
+        self.assertEqual(self.store.get_meta("idle_squads"), "1", "两队已领奖释放2槽，再派磁力菇占1槽")
+        self.assertEqual([x["item_id"] for x in r2["started"]], ["adv-016"], "下一批待命计划必须继续派出")
+        self.assertEqual([r["item_id"] for r in self.store.active_adventure_runs()], ["adv-016"])
+        steps = {s["item_id"]: s["state"] for s in self.store.current_adventure_plan()["steps"]}
+        self.assertEqual(steps, {"adv-009": "done", "adv-002": "done", "adv-016": "active"})
+        self.assertEqual(self.store.current_adventure_plan()["status"], "active")
+        self.assertEqual(self.store.get_planner_state()["phase"], "waiting")
+        self.assertEqual(self.store.get_planner_state()["next_wake_at"], self.store.active_adventure_runs()[0]["due_at"])
+
     def test_due_preempts_running_coinfarm_and_creates_remaining_rounds_continuation(self):
         plan = self.svc.adventure_plan_save([{"item_id": "adv-002", "priority": 1}])
         self.svc.adventure_plan_action("start", plan["id"])

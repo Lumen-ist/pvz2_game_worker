@@ -148,6 +148,9 @@ def parse_page(rgb: np.ndarray, matcher, threshold: float = 0.75) -> PageObserva
             row.remaining_attempts = int(ocr["value"])
             row.evidence = dict(row.evidence or {})
             row.evidence["remaining_attempts_ocr"] = ocr
+        elif row.status == "exhausted":
+            # “探险次数耗尽”没有可读数字，但语义确定就是0次，不是未知。
+            row.remaining_attempts = 0
     return PageObservation(
         rows=[found[i] for i in range(3)],
         idle_squads=idle,

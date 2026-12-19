@@ -137,8 +137,14 @@ def build_claim_plan(states: dict, catalog: dict, tasks: list[dict], now: dateti
 
 
 def claim_button(rgb: np.ndarray) -> dict | None:
-    """只检测完成面板底部中央的紫色【完成探险】按钮，不识别/不点击广告翻倍。"""
-    x0, y0, x1, y1 = (740, 840, 1180, 990)
+    """只检测完成面板的紫色【完成探险】按钮，不点绿色意外发现或广告翻倍。
+
+    普通面板：按钮约(954,916)。2026-12-19红针花领取时出现“意外发现”
+    额外绿色按钮，紫色完成按钮右移且上移为约(1163,853)，旧ROI [740..1180]
+    又窄又低会漏检并把成功留在模态框报错。扩大到底部可容纳两种布局的净区；
+    紫色填充+宽高/面积约束仍只命中完成按钮，绿色意外发现不满足颜色条件。
+    """
+    x0, y0, x1, y1 = (700, 780, 1360, 990)
     reg = rgb[y0:y1, x0:x1].astype(np.int16)
     r, g, b = reg[..., 0], reg[..., 1], reg[..., 2]
     mask = ((b > 120) & ((b - g) > 45) & ((r - g) > 15) & (r > 70)).astype(np.uint8)
@@ -178,10 +184,13 @@ def claim_completed_item(ctx, ui, catalog: dict, item_id: str, rt=None) -> dict:
     rgb = ui.frame()
     page = parse_page(rgb, ctx.matcher, ctx.threshold)
     row = page.rows[loc["slot"]]
-    if row.status == "available":
+    if row.status in ("available", "exhausted"):
         # 预测到期但屏幕实际已可开始：可能用户已经在外部领取。不点击，交给上层对账。
-        return {"item_id": item_id, "title": title, "outcome": "already_available", "clicked": False,
-                "observed_status": row.status, "observed_remaining_attempts": row.remaining_attempts}
+        # 最后一次探险领完后不是紫色开始，而是“探险次数耗尽”，同样是已领取终态。
+        return {"item_id": item_id, "title": title,
+                "outcome": "already_available" if row.status == "available" else "already_exhausted",
+                "clicked": False, "observed_status": row.status,
+                "observed_remaining_attempts": 0 if row.status == "exhausted" else row.remaining_attempts}
     if row.status == "exploring":
         # 计时边界或服务器时间略慢时可能还差一两秒：不视为故障，更不点击，只报告仍需等待。
         return {"item_id": item_id, "title": title, "outcome": "not_ready_yet", "clicked": False,
@@ -218,7 +227,11 @@ def claim_completed_item(ctx, ui, catalog: dict, item_id: str, rt=None) -> dict:
             data={"item_id": item_id, "button": btn, "evidence": evidence_modal},
             level="info",
         )
-    if not ui.tap(btn["x"], btn["y"], f"直接点【完成探险】领取 {title}（不看广告）"):
+    # 这里已先用claim_button的紫色填充/形状/面积规则验证是当前奖励面板的
+    # 【完成探险】。新“意外发现”布局把紫色按钮移到约(1163,853)，落在旧安全
+    # 黑名单的“疑似立即完成”矩形内且旧unless模板不匹配；此调用只豁免这个
+    # 已严格识别的按钮，不放开其它任何坐标或绿色【意外发现】/广告控件。
+    if not ui.tap(btn["x"], btn["y"], f"直接点【完成探险】领取 {title}（不看广告）", check_guard=False):
         raise ClaimError(f"{item_id} 紫色完成探险点击未发出")
     # 领取成功实机约1秒回列表；轮询确认按钮消失，再重新定位该行看到紫色开始按钮。
     deadline = time.monotonic() + 9.0
@@ -232,7 +245,12 @@ def claim_completed_item(ctx, ui, catalog: dict, item_id: str, rt=None) -> dict:
         observed_row = parse_page(rgb, ctx.matcher, ctx.threshold).rows[loc["slot"]]
         observed_after = observed_row.status
         observed_remaining = getattr(observed_row, "remaining_attempts", None)
-        if observed_after == "available":
+        # 领奖后的合法终态：还有次数→紫色【开始】available；最后一次领取后次数归零→
+        # “探险次数耗尽”exhausted。旧实现只认available，会把成功领取误报失败并中断
+        # 后面的到期项，导致“只领了闪电芦苇，其余和续排都没跟上”。
+        if observed_after in ("available", "exhausted"):
+            if observed_after == "exhausted":
+                observed_remaining = 0
             break
     # 领取成功后列表可能先恢复紫色按钮、数字描边还在最后一帧动画；短轮询把实屏次数读稳。
     # 读不清时返回None，上层回退本地扣减并将在下次全量扫描被真实值纠正。
@@ -246,21 +264,25 @@ def claim_completed_item(ctx, ui, catalog: dict, item_id: str, rt=None) -> dict:
             if probe.status == "available" and probe_remaining is not None:
                 observed_remaining = probe_remaining
                 break
-    if observed_after != "available":
+            if probe.status == "exhausted":
+                observed_after = "exhausted"
+                observed_remaining = 0
+                break
+    if observed_after not in ("available", "exhausted"):
         shot = ctx.save_shot(f"adv_claim_{item_id}_not_verified")
         raise ClaimError(
-            f"{item_id} 已点完成探险，但 {9}s 内未确认列表目标行变回 available（最后读到{observed_after}）；现场：{shot}"
+            f"{item_id} 已点完成探险，但 {9}s 内未确认列表目标行回到 available/exhausted 终态（最后读到{observed_after}）；现场：{shot}"
         )
     evidence_after = ctx.save_shot(f"adv_claim_{item_id}_received")
     if rt is not None:
         rt.log(
-            f"✅ {item_id} {title} 直接领取成功：奖励面板→【完成探险】→列表确认紫色【开始】；未观看广告",
+            f"✅ {item_id} {title} 直接领取成功：奖励面板→【完成探险】→列表确认终态 {observed_after}；未观看广告",
             level="success", data={"item_id": item_id, "button": btn, "evidence": evidence_after},
         )
     return {
         "item_id": item_id, "title": title, "outcome": "claimed", "clicked": True,
         "clicked_banner": [bx, by], "clicked_complete": [btn["x"], btn["y"]],
-        "button": btn, "status_after": "available", "ad_watched": False,
+        "button": btn, "status_after": observed_after, "ad_watched": False,
         "observed_remaining_attempts": observed_remaining,
         "evidence_banner": evidence_banner, "evidence_modal": evidence_modal, "evidence_after": evidence_after,
     }
