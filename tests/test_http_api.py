@@ -108,15 +108,23 @@ class HttpApiTest(unittest.TestCase):
                       "btnOpenGame.classList.toggle(\"is-busy\"", "可以开始后续任务"):
             self.assertIn(token, app_js)
         for token in ("renderPlanner", "plannerSave", "adventure_planning", "/api/adventure-plans/recommend",
-                      "探险到期 · 待续跑", "plannerOptionsSignature", "plannerOptionsHtml",
-                      "nextItemsSignature !== plannerItemsSignature", "规划列表已同步探险状态"):
+                      "探险到期 · 待续跑", "plannerOptionsSignature", "plannerPickerItems", "plannerPickCardHtml",
+                      "data-picker-page", "PLANNER_PAGE_SIZE = 8", "plannerTemplateDraft", "plannerTemplateStepsForApi",
+                      "/api/adventure-plan-templates/save", "/api/adventure-plan-templates/apply",
+                      "renderPlannerPicker", "从今日计划复制", "规划列表已同步探险状态"):
             self.assertIn(token, app_js)
         for token in ('id="adventurePlanner"', 'id="plannerAdd"', 'id="plannerStart"', 'id="plannerPause"', 'id="plannerRuns"',
-                      'id="plannerDataNote"', "同一植物同时只能1条"):
+                      'id="plannerDataNote"', "同一植物同时只能1条", 'id="plannerPicker"', 'id="plannerPickerGrid"',
+                      'id="plannerPickerPages"', 'id="plannerItemButton"', 'id="plannerTemplatePane"',
+                      'id="plannerTemplateSave"', 'id="plannerTemplateApplyStart"', 'id="plannerTemplateApplyDraft"',
+                      'data-planner-mode="template"'):
             self.assertIn(token, html)
         css = self.request("/web/styles.css")[2].decode("utf-8")
         self.assertIn(".btn.is-busy", css)
         self.assertIn("@keyframes uiSpin", css)
+        for token in (".planner-picker-overlay", ".planner-pick-card", ".planner-page-btn",
+                      ".event-item > span:last-child", "overflow-wrap:anywhere", ".planner-modebar"):
+            self.assertIn(token, css)
         for path, needle in (("/", "花园事务台"), ("/web/app.js", "STATUS"), ("/web/styles.css", "--jade")):
             st, hd, data = self.request(path)
             self.assertEqual(st, 200)
@@ -195,6 +203,65 @@ class HttpApiTest(unittest.TestCase):
         st, _, raw = self.request("/api/adventure-plans/cancel", "POST", {"plan_id": plan["id"]})
         self.assertEqual(json.loads(raw)["plan"]["status"], "cancelled")
         self.assertTrue(all(x["state"] == "cancelled" for x in json.loads(raw)["plan"]["steps"]))
+
+    def test_adventure_template_api_crud_apply_adjust_and_running_guard(self):
+        steps = [{"item_id": "adv-002", "priority": 1, "is_fallback": False},
+                 {"item_id": "adv-002", "priority": 1, "is_fallback": False},
+                 {"item_id": "adv-039", "priority": 2, "is_fallback": True}]
+        st, _, raw = self.request("/api/adventure-plan-templates", "GET")
+        self.assertEqual((st, json.loads(raw)["templates"]), (200, []))
+        st, _, raw = self.request("/api/adventure-plan-templates/save", "POST",
+                                  {"name": "每日小卷", "steps": steps, "settings": {"auto_shutdown": False, "allow_fallback": False}})
+        self.assertEqual(st, 200, raw)
+        tpl = json.loads(raw)["template"]
+        self.assertEqual((tpl["name"], len(tpl["steps"]), tpl["settings"]["auto_shutdown"], tpl["settings"]["allow_fallback"]),
+                         ("每日小卷", 3, False, False))
+        self.assertEqual(json.loads(self.request("/api/overview")[2])["adventure_planning"]["templates"][0]["id"], tpl["id"])
+        # 新增第二套，再通过同id编辑第一套（名称/步骤/设置）。
+        st, _, raw = self.request("/api/adventure-plan-templates/save", "POST", {"name": "备用", "steps": steps[:1]})
+        second = json.loads(raw)["template"]
+        st, _, raw = self.request("/api/adventure-plan-templates/save", "POST", {
+            "id": tpl["id"], "name": "每日小卷·改", "steps": steps[:2],
+            "settings": {"auto_shutdown": True, "preempt_coinfarm": False}})
+        edited = json.loads(raw)["template"]
+        self.assertEqual(st, 200, raw)
+        self.assertEqual((edited["id"], edited["name"], len(edited["steps"]), edited["settings"]["preempt_coinfarm"]),
+                         (tpl["id"], "每日小卷·改", 2, False))
+        self.assertEqual(len(json.loads(raw)["templates"]), 2)
+        st, _, raw = self.request("/api/adventure-plan-templates/save", "POST", {"name": "坏模板", "steps": [{"item_id": "adv-999"}]})
+        self.assertEqual(st, 400); self.assertFalse(json.loads(raw)["ok"])
+        # 套用为今日草稿：复制步骤/开关；模板本体不被消耗或改动。
+        st, _, raw = self.request("/api/adventure-plan-templates/apply", "POST", {"id": tpl["id"], "start": False})
+        self.assertEqual(st, 200, raw); applied = json.loads(raw)
+        self.assertEqual((applied["started"], applied["plan"]["status"], [x["item_id"] for x in applied["plan"]["steps"]]),
+                         (False, "planning", ["adv-002", "adv-002"]))
+        self.assertEqual((applied["plan"]["settings"]["template_id"], applied["plan"]["settings"]["template_name"]),
+                         (tpl["id"], "每日小卷·改"))
+        self.assertEqual(applied["adjustments"], [])
+        # 今日 adv-002 的真实余量改成1：再次套用会裁剪成1步并报告，原模板仍2步。
+        with self.service.store._conn() as c:
+            c.execute("UPDATE adventure_states SET status='available',remaining_attempts=1 WHERE item_id='adv-002'")
+        st, _, raw = self.request("/api/adventure-plan-templates/apply", "POST", {"id": tpl["id"], "start": True})
+        self.assertEqual(st, 200, raw); clipped = json.loads(raw)
+        self.assertTrue(clipped["started"]); self.assertEqual(clipped["plan"]["status"], "active")
+        self.assertEqual(len(clipped["plan"]["steps"]), 1)
+        self.assertEqual((clipped["adjustments"][0]["item_id"], clipped["adjustments"][0]["requested"], clipped["adjustments"][0]["applied"]),
+                         ("adv-002", 2, 1))
+        self.assertEqual(len(self.service.store.get_adventure_plan_template(tpl["id"])["steps"]), 2)
+        # 活跃计划不能被套用覆盖；参数类型错误同样400。
+        before = self.service.store.current_adventure_plan()["id"]
+        st, _, raw = self.request("/api/adventure-plan-templates/apply", "POST", {"id": second["id"], "start": True})
+        self.assertEqual(st, 400); self.assertIn("仍在执行/待处理", json.loads(raw)["error"])
+        self.assertEqual(self.service.store.current_adventure_plan()["id"], before)
+        st, _, raw = self.request("/api/adventure-plan-templates/apply", "POST", {"id": tpl["id"], "start": "yes"})
+        self.assertEqual(st, 400)
+        # 删除模板不影响已套用生成的今日计划；再删一次400。
+        st, _, raw = self.request("/api/adventure-plan-templates/delete", "POST", {"id": tpl["id"]})
+        self.assertEqual(st, 200); self.assertEqual(len(json.loads(raw)["templates"]), 1)
+        self.assertEqual(self.service.store.current_adventure_plan()["id"], before)
+        self.assertEqual(len(self.service.store.current_adventure_plan()["steps"]), 1)
+        st, _, raw = self.request("/api/adventure-plan-templates/delete", "POST", {"id": tpl["id"]})
+        self.assertEqual(st, 400)
 
     def test_friend_like_run_enqueues_one_task_only(self):
         st, _, raw = self.request("/api/friend-like/run", "POST", {})

@@ -11,7 +11,8 @@ from datetime import datetime, timedelta
 
 from .adventure.executor import execute_one
 from .adventure.navigator import AdventureUI
-from .adventure.planner import choose_dispatch, parse_time, recommend_order, validate_plan_steps
+from .adventure.planner import (choose_dispatch, fit_template_to_current_state, parse_time,
+                                recommend_order, validate_plan_steps, validate_template_steps)
 from .adventure.scanner import STATUS_LABEL, scan_all
 from .context import Context
 from .errors import StepError
@@ -251,7 +252,67 @@ class AppService:
         state = self.store.get_planner_state()
         return {"plan": plan, "active_runs": self.store.active_adventure_runs(),
                 "recent_runs": self.store.list_adventure_runs(limit=24), "scheduler": state,
-                "sleep_guard_active": self.sleep_guard.active}
+                "sleep_guard_active": self.sleep_guard.active,
+                "templates": self.store.list_adventure_plan_templates()}
+
+    # ------------------------------------------- reusable daily plan templates
+
+    def adventure_template_save(self, *, template_id=None, name=None, steps=None, settings=None):
+        name = str(name or "").strip()
+        if not name:
+            raise ValueError("请填写模板名称")
+        if len(name) > 40:
+            raise ValueError("模板名称最多40个字符")
+        clean, err = validate_template_steps(steps if isinstance(steps, list) else [], self.store.catalog)
+        if err:
+            raise ValueError(err)
+        existing = self.store.get_adventure_plan_template(template_id) if template_id else None
+        if template_id and existing is None:
+            raise ValueError("模板不存在或已删除，无法更新")
+        merged = dict(existing.get("settings", {})) if existing else {}
+        merged.setdefault("auto_shutdown", True)
+        merged.setdefault("preempt_coinfarm", True)
+        merged.setdefault("resume_interrupted", True)
+        merged.setdefault("allow_fallback", True)
+        if isinstance(settings, dict):
+            for k in ("auto_shutdown", "preempt_coinfarm", "resume_interrupted", "allow_fallback"):
+                if k in settings:
+                    merged[k] = bool(settings[k])
+        return self.store.save_adventure_plan_template(name=name, steps=clean, settings=merged, template_id=template_id)
+
+    def adventure_template_delete(self, template_id: str):
+        if not self.store.delete_adventure_plan_template(template_id):
+            raise ValueError("模板不存在或已删除")
+        return {"deleted": template_id}
+
+    def adventure_template_apply(self, template_id: str, *, start: bool = False):
+        tpl = self.store.get_adventure_plan_template(template_id)
+        if not tpl:
+            raise ValueError("模板不存在或已删除")
+        current = self.store.current_adventure_plan()
+        active_runs = self.store.active_adventure_runs()
+        if (current and current["status"] in ("active", "paused", "needs_attention")) or active_runs:
+            raise ValueError("今日计划仍在执行/待处理（或还有未结束探险），不能套用模板覆盖。请先完成当前计划，或在今日计划中取消后再套用。")
+        self.store.reconcile_adventure_runs()
+        fitted, adjustments = fit_template_to_current_state(tpl["steps"], self.store.catalog,
+                                                            self.store.adventure_state_map(), [])
+        if not fitted:
+            detail = "；".join(f"{x['name']} 需要{x['requested']}次/今日可用{x['applied']}次（{x['reason']}）" for x in adjustments[:4])
+            raise ValueError("按今日实际状态，这份模板没有可安排的步骤，未修改今日计划。" + (detail or "请先同步探险状态"))
+        now = datetime.now().astimezone()
+        settings = dict(tpl.get("settings") or {})
+        settings.update({"template_id": tpl["id"], "template_name": tpl["name"], "template_applied_at": now.isoformat(timespec="seconds")})
+        plan_name = f"{now.strftime('%m月%d日')} · {tpl['name']}"
+        plan = self.store.save_adventure_plan(fitted, name=plan_name[:64], settings=settings)
+        if start:
+            plan = self.adventure_plan_action("start", plan["id"])
+        else:
+            self.store.set_planner_state(phase="idle")
+            self._planner_wake.set()
+        return {"ok": True, "template_id": tpl["id"], "template_name": tpl["name"],
+                "started": plan["status"] == "active", "plan": plan,
+                "adjustments": adjustments,
+                "summary": f"已套用模板「{tpl['name']}」：{len(fitted)}个步骤" + (f"；今日余量不足已裁剪{len(adjustments)}种植物" if adjustments else "")}
 
     def _planner_adopt_local_estimates(self, plan, rt):
         """首次接管：把本系统以前executor_after_start留下started_estimate的进行中项转成可调度run。"""

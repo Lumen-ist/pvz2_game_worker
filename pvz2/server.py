@@ -118,6 +118,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(200, self.service.overview())
             elif path == "/api/catalog":
                 self._json(200, {"ok": True, "catalog": self.service.store.catalog})
+            elif path == "/api/adventure-plan-templates":
+                self._json(200, {"ok": True, "templates": self.service.store.list_adventure_plan_templates()})
             elif m := re.fullmatch(r"/api/tasks/([a-f0-9]+)", path):
                 task = self.service.store.get_task(m.group(1), with_events=True)
                 if task is None:
@@ -189,6 +191,19 @@ class Handler(BaseHTTPRequestHandler):
                 plan = self.service.adventure_plan_action(action, body.get("plan_id"))
                 self.service.worker.wake()
                 self._json(200, {"ok": True, "plan": plan, "planning": self.service.adventure_plan_payload()})
+            elif path == "/api/adventure-plan-templates/save":
+                tpl = self.service.adventure_template_save(template_id=body.get("id"), name=body.get("name"),
+                                                           steps=body.get("steps"), settings=body.get("settings"))
+                self._json(200, {"ok": True, "template": tpl, "templates": self.service.store.list_adventure_plan_templates()})
+            elif path == "/api/adventure-plan-templates/delete":
+                res = self.service.adventure_template_delete(str(body.get("id") or ""))
+                self._json(200, {"ok": True, **res, "templates": self.service.store.list_adventure_plan_templates()})
+            elif path == "/api/adventure-plan-templates/apply":
+                start = body.get("start", False)
+                if not isinstance(start, bool):
+                    raise ApiError(400, "start 必须是布尔值")
+                res = self.service.adventure_template_apply(str(body.get("id") or ""), start=start)
+                self._json(200, {**res, "planning": self.service.adventure_plan_payload()})
             elif path == "/api/system/open-game":
                 task = self.service.submit("game", "open_game", {})
                 self._json(202, {"ok": True, "task": task})

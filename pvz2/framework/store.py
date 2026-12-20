@@ -166,6 +166,14 @@ class Store:
                     details TEXT NOT NULL DEFAULT '{}'
                 );
                 CREATE INDEX IF NOT EXISTS idx_adventure_runs_status ON adventure_runs(status,due_at);
+                CREATE TABLE IF NOT EXISTS adventure_plan_templates (
+                    id TEXT PRIMARY KEY,
+                    name TEXT NOT NULL,
+                    steps TEXT NOT NULL DEFAULT '[]',
+                    settings TEXT NOT NULL DEFAULT '{}',
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
                 CREATE TABLE IF NOT EXISTS friend_like_runs (
                     task_id TEXT PRIMARY KEY,
                     status TEXT NOT NULL,
@@ -940,6 +948,53 @@ class Store:
         with self._conn() as c:
             rows = c.execute("SELECT * FROM adventure_runs ORDER BY id DESC LIMIT ?", (int(limit),)).fetchall()
         return [self._run_row(r) for r in rows]
+
+    # ------------------------------------------------ reusable daily templates
+
+    def _template_row(self, row):
+        d = dict(row)
+        try:
+            d["steps"] = json.loads(d.get("steps") or "[]")
+        except Exception:
+            d["steps"] = []
+        try:
+            d["settings"] = json.loads(d.get("settings") or "{}")
+        except Exception:
+            d["settings"] = {}
+        return d
+
+    def list_adventure_plan_templates(self) -> list[dict]:
+        with self._conn() as c:
+            rows = c.execute("SELECT * FROM adventure_plan_templates ORDER BY name COLLATE NOCASE,updated_at DESC").fetchall()
+        return [self._template_row(r) for r in rows]
+
+    def get_adventure_plan_template(self, template_id: str):
+        with self._conn() as c:
+            row = c.execute("SELECT * FROM adventure_plan_templates WHERE id=?", (template_id,)).fetchone()
+        return self._template_row(row) if row else None
+
+    def save_adventure_plan_template(self, *, name: str, steps: list[dict], settings: dict,
+                                     template_id: str | None = None) -> dict:
+        ts = now_iso()
+        with self._conn() as c:
+            c.execute("BEGIN IMMEDIATE")
+            if template_id:
+                old = c.execute("SELECT id FROM adventure_plan_templates WHERE id=?", (template_id,)).fetchone()
+                if old is None:
+                    raise KeyError("模板不存在或已删除")
+                c.execute("UPDATE adventure_plan_templates SET name=?,steps=?,settings=?,updated_at=? WHERE id=?",
+                          (name, _json(steps), _json(settings), ts, template_id))
+                tid = template_id
+            else:
+                tid = "tpl-" + uuid.uuid4().hex[:10]
+                c.execute("INSERT INTO adventure_plan_templates(id,name,steps,settings,created_at,updated_at) VALUES(?,?,?,?,?,?)",
+                          (tid, name, _json(steps), _json(settings), ts, ts))
+        return self.get_adventure_plan_template(tid)
+
+    def delete_adventure_plan_template(self, template_id: str) -> bool:
+        with self._conn() as c:
+            cur = c.execute("DELETE FROM adventure_plan_templates WHERE id=?", (template_id,))
+        return cur.rowcount > 0
 
     def get_planner_state(self) -> dict:
         try:

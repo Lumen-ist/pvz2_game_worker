@@ -280,8 +280,32 @@
           </div>
           <span class="planner-status" id="plannerStatus">无计划</span>
         </div>
+        <div class="planner-modebar" role="tablist" aria-label="规划模式">
+          <button type="button" class="planner-mode is-active" id="plannerModeToday" data-planner-mode="today" role="tab" aria-selected="true">今日计划<small>配置并执行今天</small></button>
+          <button type="button" class="planner-mode" id="plannerModeTemplate" data-planner-mode="template" role="tab" aria-selected="false">每日模板<small id="plannerTemplateCount">0 套</small></button>
+          <span class="planner-mode-note" id="plannerModeNote">正在编辑：今日计划</span>
+        </div>
+        <div class="planner-template-pane" id="plannerTemplatePane" hidden>
+          <div class="tpl-row">
+            <label class="tpl-select"><span>选择模板</span><select id="plannerTemplateSelect" aria-label="选择每日模板"></select></label>
+            <button class="btn btn-ghost" id="plannerTemplateNew" type="button">＋ 新建模板</button>
+            <button class="btn btn-ghost" id="plannerTemplateCopy" type="button" title="把今日计划的全部步骤和开关复制到新的每日模板">从今日计划复制</button>
+            <span class="tpl-row-spacer"></span>
+            <button class="btn btn-primary" id="plannerTemplateApplyStart" type="button" title="生成今日计划并立即启动自动周期">套用并启动今日</button>
+            <button class="btn btn-ghost" id="plannerTemplateApplyDraft" type="button" title="只生成今日计划草稿，检查后再手动开始">仅套用为草稿</button>
+            <button class="btn btn-danger-ghost" id="plannerTemplateDelete" type="button">删除模板</button>
+          </div>
+          <div class="tpl-editor-row">
+            <label class="tpl-name"><span>模板名称</span><input id="plannerTemplateName" type="text" maxlength="40" placeholder="例如：工作日优先 · 橙卡8小时" autocomplete="off"></label>
+            <span class="tpl-edit-state" id="plannerTemplateState">尚未保存</span>
+            <button class="btn btn-primary" id="plannerTemplateSave" type="button">保存模板</button>
+            <button class="btn btn-ghost" id="plannerTemplateSaveAs" type="button">另存为副本</button>
+            <button class="btn btn-ghost" id="plannerTemplateDiscard" type="button">放弃修改</button>
+          </div>
+          <p class="tpl-tip">模板只保存配置，不影响今日计划。套用当天按最新实屏余量裁剪：例如想要2次但今天只剩1次，会只排1次并明确报告；正在执行或待处理的今日计划不会被覆盖。</p>
+        </div>
         <div class="planner-builder">
-          <label>植物<select id="plannerItem" aria-label="计划目标植物"></select></label>
+          <div class="planner-plant-field"><span>目标植物</span><button type="button" class="planner-plant-button" id="plannerItemButton" aria-haspopup="dialog" aria-controls="plannerPicker" title="打开分页植物选择器"><span id="plannerItemButtonText">正在读取植物…</span><svg class="icon"><use href="#i-chevron"/></svg></button></div>
           <label>次数<input id="plannerCount" type="number" min="1" max="30" value="1"></label>
           <label>优先级<select id="plannerPriority"><option value="0">P0 最高</option><option value="1">P1 高</option><option value="2" selected>P2 普通</option><option value="3">P3 低</option></select></label>
           <label class="planner-check"><input id="plannerFallback" type="checkbox">仅作补位</label>
@@ -297,6 +321,7 @@
           <span class="planner-power" id="plannerPower">待命不防睡眠</span>
         </div>
         <div class="planner-next" id="plannerNext">添加目标并开始后，这里会显示下一次自动开机的预计时间。</div>
+        <div class="planner-apply-notice" id="plannerApplyNotice" hidden></div>
         <div class="planner-list-wrap">
           <div class="planner-subhead"><b>待命与执行队列</b><span>↑↓ 可编辑待出发项；已出发/已领取只读</span></div>
           <div id="plannerSteps" class="planner-steps"><p class="planner-empty">还没有步骤。选择植物、次数和优先级后点“加入队列”。</p></div>
@@ -466,6 +491,27 @@
         <span>观察 → 计划 → 白名单动作 → 复核 → 落库</span>
       </footer>
     </main>
+  </div>
+
+  <div id="plannerPicker" class="planner-picker-overlay" hidden>
+    <section class="planner-picker-dialog" role="dialog" aria-modal="true" aria-labelledby="plannerPickerTitle">
+      <header class="planner-picker-head">
+        <div><div class="panel-kicker"><span>PLANT ATLAS · 每页8项</span></div><h2 id="plannerPickerTitle">选择探险植物</h2><p id="plannerPickerContext">为今日计划挑选目标；卡片显示图标、关卡、时长、次数与当前状态。</p></div>
+        <button type="button" class="planner-picker-close" id="plannerPickerClose" aria-label="关闭植物选择器"><svg class="icon"><use href="#i-x"/></svg></button>
+      </header>
+      <div class="planner-picker-tools">
+        <label class="planner-picker-search"><svg class="icon"><use href="#i-search"/></svg><input id="plannerPickerSearch" type="search" autocomplete="off" placeholder="搜索名称、编号、世界或关卡，例如 闪电芦苇 / #09 / 月球"></label>
+        <div class="planner-picker-filters" id="plannerPickerFilters" role="group" aria-label="按当前探险状态筛选"></div>
+      </div>
+      <div class="planner-picker-summary" id="plannerPickerSummary"></div>
+      <div class="planner-picker-grid" id="plannerPickerGrid"></div>
+      <div class="planner-picker-empty" id="plannerPickerEmpty" hidden><strong>这一页没有符合条件的植物</strong><span>换一个关键词或状态筛选，或清除搜索。</span></div>
+      <footer class="planner-picker-foot">
+        <span id="plannerPickerPageInfo">第1 / 1页</span>
+        <div class="planner-picker-pager"><button type="button" class="btn btn-ghost" id="plannerPickerPrev">← 上一页</button><div class="planner-picker-pages" id="plannerPickerPages"></div><button type="button" class="btn btn-ghost" id="plannerPickerNext">下一页 →</button></div>
+        <button type="button" class="planner-picker-done" id="plannerPickerDone">选定并收起</button>
+      </footer>
+    </section>
   </div>
 
   <div id="toastRoot" class="toast-root" aria-live="assertive"></div>

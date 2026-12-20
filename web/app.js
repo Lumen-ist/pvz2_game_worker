@@ -85,15 +85,37 @@ const claimDom = {
   button: $("#btnClaim"), label: $("#btnClaimText"), note: $("#btnClaimNote"),
 };
 const plannerDom = {
-  status: $("#plannerStatus"), item: $("#plannerItem"), count: $("#plannerCount"), priority: $("#plannerPriority"),
+  status: $("#plannerStatus"), itemButton: $("#plannerItemButton"), itemText: $("#plannerItemButtonText"), count: $("#plannerCount"), priority: $("#plannerPriority"),
   fallback: $("#plannerFallback"), add: $("#plannerAdd"), recommend: $("#plannerRecommend"),
   autoShutdown: $("#plannerAutoShutdown"), preempt: $("#plannerPreempt"), resume: $("#plannerResume"),
   allowFallback: $("#plannerAllowFallback"), power: $("#plannerPower"), next: $("#plannerNext"),
-  dataNote: $("#plannerDataNote"),
+  dataNote: $("#plannerDataNote"), applyNotice: $("#plannerApplyNotice"),
   steps: $("#plannerSteps"), runs: $("#plannerRuns"), scheduler: $("#plannerScheduler"),
   start: $("#plannerStart"), pause: $("#plannerPause"), resumePlan: $("#plannerResumePlan"), cancel: $("#plannerCancel"),
+  modeToday: $("#plannerModeToday"), modeTemplate: $("#plannerModeTemplate"), modeNote: $("#plannerModeNote"),
+  templateCount: $("#plannerTemplateCount"), templatePane: $("#plannerTemplatePane"),
+  templateSelect: $("#plannerTemplateSelect"), templateName: $("#plannerTemplateName"), templateState: $("#plannerTemplateState"),
+  templateNew: $("#plannerTemplateNew"), templateCopy: $("#plannerTemplateCopy"), templateDelete: $("#plannerTemplateDelete"),
+  templateSave: $("#plannerTemplateSave"), templateSaveAs: $("#plannerTemplateSaveAs"), templateDiscard: $("#plannerTemplateDiscard"),
+  templateApplyStart: $("#plannerTemplateApplyStart"), templateApplyDraft: $("#plannerTemplateApplyDraft"),
+  picker: $("#plannerPicker"), pickerClose: $("#plannerPickerClose"), pickerSearch: $("#plannerPickerSearch"),
+  pickerFilters: $("#plannerPickerFilters"), pickerSummary: $("#plannerPickerSummary"), pickerGrid: $("#plannerPickerGrid"),
+  pickerEmpty: $("#plannerPickerEmpty"), pickerPageInfo: $("#plannerPickerPageInfo"), pickerPages: $("#plannerPickerPages"),
+  pickerPrev: $("#plannerPickerPrev"), pickerNext: $("#plannerPickerNext"), pickerDone: $("#plannerPickerDone"),
+  pickerContext: $("#plannerPickerContext"),
 };
 let plannerItemsSignature = "";
+let plannerMode = "today";
+let plannerSelectedItemId = null;
+let plannerTemplateDraft = null;
+let plannerTemplateDirty = false;
+let plannerTemplateDeleteArmed = false;
+let plannerTemplatesRenderedKey = "";
+let plannerApplyNotice = "";
+const PLANNER_PAGE_SIZE = 8;
+const plannerPicker = { page: 1, status: "all", query: "" };
+const plannerTemplateDefaults = () => ({ auto_shutdown: true, preempt_coinfarm: true, resume_interrupted: true, allow_fallback: true });
+const plannerTemplateCopyOf = (x) => JSON.parse(JSON.stringify(x));
 const signinDom = {
   view: $("#signinView"), state: $("#signinState"), title: $("#signinTitle"), hint: $("#signinHint"),
   button: $("#btnSignin"), buttonText: $("#btnSigninText"), history: $("#signinHistoryList"), date: $("#signinDateSeal"),
@@ -859,15 +881,232 @@ function plannerOptionsSignature(items) {
   return (items || []).map((it) => [it.id, it.name, it.duration, it.status, it.remaining_attempts ?? "", it.observed_at || ""].join(":")).join("|");
 }
 
+function plannerStatusText(status) {
+  return { available: "可开始", exploring: "探险中", completed: "待领取", exhausted: "次数耗尽", locked: "未解锁", unknown: "待确认" }[status] || status || "待同步";
+}
+
 function plannerOptionLabel(it) {
   if (it.status === "available") return `可开始 · 余${it.remaining_attempts ?? "?"}次`;
   const status = { exploring: "探险中", completed: "待领取", exhausted: "今日次数耗尽", locked: "未解锁", unknown: "待确认" }[it.status] || it.status;
   return it.remaining_attempts == null ? status : `${status} · 余${it.remaining_attempts}次`;
 }
 
-function plannerOptionsHtml(items) {
-  return (items || []).slice().sort((a, b) => a.ordinal - b.ordinal)
-    .map((it) => `<option value="${esc(it.id)}">#${pad2(it.ordinal)} ${esc(it.name)} · ${esc(it.duration)} · ${esc(plannerOptionLabel(it))}</option>`).join("");
+function plannerMiniArt(it) {
+  return it && it.icon_url ? `<span class="planner-mini-art"><img src="${esc(it.icon_url)}" alt=""></span>` : `<span class="planner-mini-placeholder">?</span>`;
+}
+
+function updatePlannerItemButton() {
+  if (!plannerDom.itemText) return;
+  const it = plannerSelectedItemId ? plannerItemMeta(plannerSelectedItemId) : null;
+  if (!it || !plannerSelectedItemId) {
+    plannerDom.itemText.innerHTML = `<span class="planner-mini-placeholder">?</span><span class="planner-plant-copy"><b>没有可用植物</b><small>等待探险状态同步</small></span>`;
+    return;
+  }
+  const world = `${it.world_name || ""} · ${it.stage || it.title || ""}`;
+  plannerDom.itemText.innerHTML = `${plannerMiniArt(it)}<span class="planner-plant-copy"><b>#${pad2(it.ordinal)} ${esc(it.name)}</b><small>${esc(world)} · ${esc(it.duration)} · ${esc(plannerOptionLabel(it))}</small></span>`;
+  plannerDom.itemButton.title = `当前选择：#${pad2(it.ordinal)} ${it.name} · 点击打开分页植物选择器`;
+}
+
+function plannerPickerItems() {
+  const items = overview && overview.adventure && overview.adventure.items || [];
+  const q = plannerPicker.query.trim().toLowerCase();
+  return items.slice().sort((a, b) => a.ordinal - b.ordinal).filter((it) => {
+    if (plannerPicker.status !== "all" && it.status !== plannerPicker.status) return false;
+    if (!q) return true;
+    return [it.id, `#${it.ordinal}`, pad2(it.ordinal), it.name, it.display_name, it.title, it.world_name, it.stage, it.tab_label, it.status_label, plannerStatusText(it.status)].filter(Boolean).join(" ").toLowerCase().includes(q);
+  });
+}
+
+function plannerPickCardHtml(it, selected) {
+  const art = it.icon_url ? `<img src="${esc(it.icon_url)}" alt="${esc(it.name)}图标" loading="lazy">` : `<span class="planner-pick-placeholder">?</span>`;
+  const attempts = it.remaining_attempts == null ? "次数待同步" : `剩余 ${it.remaining_attempts} 次`;
+  return `<button type="button" class="planner-pick-card ${selected ? "is-selected" : ""}" data-pick-id="${esc(it.id)}" aria-pressed="${selected ? "true" : "false"}" title="选择 #${pad2(it.ordinal)} ${esc(it.name)}">
+    <span class="planner-pick-art">${art}</span>
+    <span class="planner-pick-copy">
+      <span class="planner-pick-line"><span class="planner-pick-seq">#${pad2(it.ordinal)}</span><span class="planner-pick-name">${esc(it.name)}</span></span>
+      <span class="planner-pick-world">${esc(it.world_name || "")} · ${esc(it.stage || it.title || "")}</span>
+      <span class="planner-pick-badges"><span class="planner-pick-badge">${icon("clock")}${esc(it.duration || "时长未知")}</span><span class="planner-pick-badge">${esc(attempts)}</span></span>
+      <span><span class="planner-pick-status is-${esc(it.status || "unknown")}">${esc(plannerOptionLabel(it))}</span></span>
+    </span>
+  </button>`;
+}
+
+function renderPlannerPicker() {
+  if (!overview || !plannerDom.picker || plannerDom.picker.hidden) return;
+  const all = overview.adventure && overview.adventure.items || [];
+  const counts = { all: all.length };
+  for (const it of all) counts[it.status] = (counts[it.status] || 0) + 1;
+  const filters = [["all", "全部"], ["available", "可开始"], ["exploring", "探险中"], ["completed", "待领取"], ["exhausted", "次数耗尽"], ["locked", "未解锁"]];
+  if (counts.unknown) filters.push(["unknown", "待确认"]);
+  plannerDom.pickerFilters.innerHTML = filters.map(([key, label]) => `<button type="button" class="planner-pick-filter ${plannerPicker.status === key ? "is-active" : ""}" data-pick-filter="${key}" aria-pressed="${plannerPicker.status === key ? "true" : "false"}">${label}<b>${counts[key] || 0}</b></button>`).join("");
+  const filtered = plannerPickerItems();
+  const pages = Math.max(1, Math.ceil(filtered.length / PLANNER_PAGE_SIZE));
+  plannerPicker.page = Math.max(1, Math.min(pages, plannerPicker.page));
+  const start = (plannerPicker.page - 1) * PLANNER_PAGE_SIZE;
+  const shown = filtered.slice(start, start + PLANNER_PAGE_SIZE);
+  const selected = plannerSelectedItemId ? plannerItemMeta(plannerSelectedItemId) : null;
+  plannerDom.pickerContext.textContent = plannerMode === "template"
+    ? "正在编辑每日模板：全部植物都可预配置（包括今日耗尽/探险中的）；保存后可反复套用。"
+    : "正在为今日计划选择植物：显示图标、关卡、时长、剩余次数与当前状态，每页8项。";
+  plannerDom.pickerSummary.innerHTML = `当前筛选 <b>${filtered.length}</b> / ${all.length} 项 · 每页 ${PLANNER_PAGE_SIZE} 项` + (selected ? ` · 已选 <b>#${pad2(selected.ordinal)} ${esc(selected.name)}</b>（${esc(plannerOptionLabel(selected))}）` : "");
+  plannerDom.pickerGrid.innerHTML = shown.map((it) => plannerPickCardHtml(it, it.id === plannerSelectedItemId)).join("");
+  plannerDom.pickerGrid.hidden = !shown.length;
+  plannerDom.pickerEmpty.hidden = !!shown.length;
+  plannerDom.pickerPageInfo.textContent = filtered.length ? `第 ${plannerPicker.page} / ${pages} 页 · 显示 ${start + 1}–${start + shown.length} / 共 ${filtered.length} 项` : "第 1 / 1 页 · 没有匹配项";
+  plannerDom.pickerPages.innerHTML = Array.from({ length: pages }, (_, i) => `<button type="button" class="planner-page-btn ${plannerPicker.page === i + 1 ? "is-active" : ""}" data-picker-page="${i + 1}" aria-label="第${i + 1}页" aria-current="${plannerPicker.page === i + 1 ? "page" : "false"}">${i + 1}</button>`).join("");
+  plannerDom.pickerPrev.disabled = plannerPicker.page <= 1;
+  plannerDom.pickerNext.disabled = plannerPicker.page >= pages;
+}
+
+function openPlannerPicker() {
+  if (!overview) return;
+  const all = (overview.adventure && overview.adventure.items || []).slice().sort((a, b) => a.ordinal - b.ordinal);
+  plannerPicker.status = "all"; plannerPicker.query = ""; plannerDom.pickerSearch.value = "";
+  const idx = all.findIndex((it) => it.id === plannerSelectedItemId);
+  plannerPicker.page = idx >= 0 ? Math.floor(idx / PLANNER_PAGE_SIZE) + 1 : 1;
+  plannerDom.picker.hidden = false;
+  document.body.classList.add("planner-picker-open");
+  renderPlannerPicker();
+  plannerDom.pickerGrid.scrollTop = 0;
+  plannerDom.pickerSearch.focus();
+}
+
+function closePlannerPicker(restoreFocus = true) {
+  if (!plannerDom.picker || plannerDom.picker.hidden) return;
+  plannerDom.picker.hidden = true;
+  document.body.classList.remove("planner-picker-open");
+  if (restoreFocus) plannerDom.itemButton.focus();
+}
+
+function choosePlannerItem(id) {
+  if (!overview || !(overview.adventure.items || []).some((it) => it.id === id)) return;
+  plannerSelectedItemId = id;
+  closePlannerPicker();
+  updatePlannerItemButton();
+}
+
+function plannerTemplateFromSaved(tpl) {
+  if (!tpl) return { id: null, name: "", steps: [], settings: plannerTemplateDefaults() };
+  return { id: tpl.id, name: tpl.name || "", steps: plannerTemplateCopyOf(tpl.steps || []), settings: { ...plannerTemplateDefaults(), ...(tpl.settings || {}) } };
+}
+
+function setPlannerTemplateDraft(tpl) {
+  plannerTemplateDraft = plannerTemplateFromSaved(tpl);
+  plannerTemplateDirty = false;
+  plannerTemplateDeleteArmed = false;
+  plannerTemplatesRenderedKey = "";
+}
+
+function markPlannerTemplateDirty() {
+  plannerTemplateDirty = true;
+  plannerTemplateDeleteArmed = false;
+}
+
+function plannerTemplateStepsForApi(steps) {
+  return (steps || []).map((s) => ({ item_id: s.item_id, priority: Number(s.priority) || 0, is_fallback: !!s.is_fallback }));
+}
+
+function renderPlannerTemplateEditor(info) {
+  if (!plannerTemplateDraft) setPlannerTemplateDraft(null);
+  const templates = info.templates || [];
+  const draft = plannerTemplateDraft;
+  const key = [draft.id || "", ...templates.map((t) => [t.id, t.name, t.updated_at, t.steps && t.steps.length].join(":"))].join("|");
+  if (key !== plannerTemplatesRenderedKey || plannerDom.templateSelect.options.length !== templates.length + (draft.id ? 0 : 1)) {
+    plannerDom.templateSelect.innerHTML = (draft.id ? "" : `<option value="">（新模板 · 尚未保存）</option>`) + templates.map((t) => `<option value="${esc(t.id)}">${esc(t.name)} · ${t.steps.length}步</option>`).join("");
+    plannerTemplatesRenderedKey = key;
+  }
+  plannerDom.templateSelect.value = draft.id || "";
+  plannerDom.templateSelect.disabled = !templates.length && !draft.id;
+  if (document.activeElement !== plannerDom.templateName) plannerDom.templateName.value = draft.name;
+  const stepsCount = draft.steps.length;
+  plannerDom.templateState.textContent = draft.id
+    ? (plannerTemplateDirty ? "● 有未保存修改" : `已保存 · ${stepsCount}步`)
+    : (plannerTemplateDirty ? "● 新模板 · 尚未保存" : "新模板 · 请配置并保存");
+  plannerDom.templateState.className = `tpl-edit-state ${plannerTemplateDirty ? "is-dirty" : draft.id ? "is-saved" : ""}`;
+  plannerDom.templateSave.disabled = !draft.name.trim();
+  plannerDom.templateSaveAs.disabled = !draft.name.trim();
+  plannerDom.templateDiscard.disabled = !plannerTemplateDirty;
+  plannerDom.templateDelete.disabled = !draft.id;
+  plannerDom.templateDelete.textContent = plannerTemplateDeleteArmed ? "再点一次确认删除" : "删除模板";
+  const unsaved = !draft.id || plannerTemplateDirty;
+  plannerDom.templateApplyStart.disabled = unsaved;
+  plannerDom.templateApplyDraft.disabled = unsaved;
+  plannerDom.templateApplyStart.title = plannerTemplateDirty ? "请先保存模板修改，再套用" : "生成今日计划并立即启动自动周期";
+  plannerDom.templateApplyDraft.title = plannerTemplateDirty ? "请先保存模板修改，再套用" : "只生成今日计划草稿，检查后再手动开始";
+}
+
+function copyTodayPlanToTemplate() {
+  if (plannerTemplateDirty) { toast("当前模板有未保存修改，请先保存或点“放弃修改”。", "error"); return; }
+  const info = overview && overview.adventure_planning || {};
+  const plan = info.plan;
+  const steps = (plan && plan.steps || []).filter((s) => s.state !== "cancelled").map((s) => ({ item_id: s.item_id, priority: Number(s.priority) || 0, is_fallback: !!s.is_fallback }));
+  if (!steps.length) { toast("今日计划还没有可复制的步骤。", "error"); return; }
+  plannerTemplateDraft = { id: null, name: "我的每日探险配置", steps, settings: { ...plannerTemplateDefaults(), ...(plan.settings || {}) } };
+  plannerTemplateDeleteArmed = false;
+  plannerTemplateDirty = true;
+  plannerTemplatesRenderedKey = "";
+  toast(`已从今日计划复制 ${steps.length} 步到模板草稿；可改名称/顺序/次数/开关，保存后即可反复套用。`, "success");
+  renderPlanner();
+}
+
+async function savePlannerTemplate(asCopy = false) {
+  if (!plannerTemplateDraft) return;
+  const draft = plannerTemplateDraft;
+  const name = String(draft.name || "").trim();
+  if (!name) { toast("请填写模板名称。", "error"); plannerDom.templateName.focus(); return; }
+  const saveName = asCopy ? `${name} 副本`.slice(0, 40) : name;
+  const payload = { name: saveName, steps: plannerTemplateStepsForApi(draft.steps), settings: { ...draft.settings } };
+  if (!asCopy && draft.id) payload.id = draft.id;
+  try {
+    const data = await api("/api/adventure-plan-templates/save", { method: "POST", body: JSON.stringify(payload) });
+    setPlannerTemplateDraft(data.template);
+    plannerApplyNotice = `已${asCopy ? "另存副本" : "保存"}每日模板「${data.template.name}」：${data.template.steps.length}步；不会改变正在执行的今日计划。`;
+    toast(plannerApplyNotice, "success");
+    await refreshData(true);
+  } catch (err) { toast(err.message, "error"); }
+}
+
+async function applyPlannerTemplate(start) {
+  if (!plannerTemplateDraft || !plannerTemplateDraft.id) { toast("请先保存模板，再套用到今日。", "error"); return; }
+  if (plannerTemplateDirty) { toast("模板有未保存修改，请先点“保存模板”再套用。", "error"); return; }
+  try {
+    toast(start ? "正在按今日可用次数套用模板并启动…" : "正在按今日可用次数生成今日草稿…", "info");
+    const data = await api("/api/adventure-plan-templates/apply", { method: "POST", body: JSON.stringify({ id: plannerTemplateDraft.id, start: !!start }) });
+    let msg = data.summary || "模板已套用。";
+    if (data.adjustments && data.adjustments.length) msg += "\n" + data.adjustments.map((a) => `· ${a.name}：模板想要${a.requested}次，今日只排${a.applied}次（${a.reason}）`).join("\n");
+    plannerApplyNotice = msg;
+    plannerMode = "today";
+    plannerTemplateDeleteArmed = false;
+    toast(start ? `模板「${data.template_name}」已套用并启动，今日计划 ${data.plan.steps.length} 步。` : `模板「${data.template_name}」已套用为今日草稿，请检查后开始。`, "success");
+    await refreshData(true);
+  } catch (err) { toast(err.message, "error"); }
+}
+
+async function deletePlannerTemplate() {
+  if (!plannerTemplateDraft || !plannerTemplateDraft.id) return;
+  if (!plannerTemplateDeleteArmed) { plannerTemplateDeleteArmed = true; renderPlanner(); return; }
+  const id = plannerTemplateDraft.id;
+  const name = plannerTemplateDraft.name;
+  try {
+    const data = await api("/api/adventure-plan-templates/delete", { method: "POST", body: JSON.stringify({ id }) });
+    setPlannerTemplateDraft(null);
+    plannerApplyNotice = `已删除每日模板「${name}」；已经套用生成的今日计划保留不变。`;
+    toast(plannerApplyNotice, "success");
+    await refreshData(true);
+    const remaining = overview && overview.adventure_planning && overview.adventure_planning.templates || [];
+    if (remaining.length) setPlannerTemplateDraft(remaining[0]);
+    renderPlanner();
+  } catch (err) { toast(err.message, "error"); plannerTemplateDeleteArmed = false; renderPlanner(); }
+}
+
+function setPlannerMode(mode) {
+  plannerMode = mode === "template" ? "template" : "today";
+  if (plannerMode === "template" && !plannerTemplateDraft) {
+    const templates = overview && overview.adventure_planning && overview.adventure_planning.templates || [];
+    setPlannerTemplateDraft(templates[0] || null);
+  }
+  plannerTemplateDeleteArmed = false;
+  renderPlanner();
 }
 
 function renderPlanner() {
@@ -875,20 +1114,14 @@ function renderPlanner() {
   const info = overview.adventure_planning || {};
   const plan = info.plan;
   const adv = overview.adventure || {};
-  // 不能只在首次渲染时构建下拉：页面开着时完成一次只读扫描/领取，卡片状态会变，
-  // 规划器必须跟着最新 adventure.items 重建；签名变化才重建，避免打断正在展开的选择。
   const plannerItems = (adv.items || []).slice().sort((a, b) => a.ordinal - b.ordinal);
-  const nextItemsSignature = plannerOptionsSignature(plannerItems);
-  if (nextItemsSignature !== plannerItemsSignature || plannerDom.item.options.length !== plannerItems.length) {
-    const previous = plannerDom.item.value;
-    plannerDom.item.innerHTML = plannerOptionsHtml(plannerItems);
-    if (previous && plannerItems.some((it) => it.id === previous)) plannerDom.item.value = previous;
-    else {
-      const firstAvailable = plannerItems.find((it) => it.status === "available");
-      if (firstAvailable) plannerDom.item.value = firstAvailable.id;
-    }
-    plannerItemsSignature = nextItemsSignature;
+  plannerItemsSignature = plannerOptionsSignature(plannerItems);
+  if (!plannerSelectedItemId || !plannerItems.some((it) => it.id === plannerSelectedItemId)) {
+    const firstAvailable = plannerItems.find((it) => it.status === "available") || plannerItems[0];
+    plannerSelectedItemId = firstAvailable ? firstAvailable.id : null;
   }
+  updatePlannerItemButton();
+  if (plannerDom.picker && !plannerDom.picker.hidden) renderPlannerPicker();
   if (plannerDom.dataNote) {
     const sync = adv.last_sync || {};
     plannerDom.dataNote.textContent = sync.at ? `规划列表已同步探险状态 · ${formatTime(sync.at, true)}` : "规划列表等待首次探险状态同步";
@@ -898,17 +1131,57 @@ function renderPlanner() {
   const st = plan ? (labels[plan.status] || [plan.status, "is-idle"]) : ["无计划", "is-idle"];
   plannerDom.status.textContent = st[0];
   plannerDom.status.className = `planner-status ${st[1]}`;
-  const settings = plan && plan.settings || { auto_shutdown: true, preempt_coinfarm: true, resume_interrupted: true, allow_fallback: true };
+  plannerDom.applyNotice.hidden = !plannerApplyNotice;
+  plannerDom.applyNotice.textContent = plannerApplyNotice;
+  const isTemplate = plannerMode === "template";
+  plannerDom.modeToday.classList.toggle("is-active", !isTemplate);
+  plannerDom.modeTemplate.classList.toggle("is-active", isTemplate);
+  plannerDom.modeToday.setAttribute("aria-selected", String(!isTemplate));
+  plannerDom.modeTemplate.setAttribute("aria-selected", String(isTemplate));
+  plannerDom.templatePane.hidden = !isTemplate;
+  plannerDom.templateCount.textContent = `${(info.templates || []).length} 套`;
+  if (isTemplate && !plannerTemplateDraft) setPlannerTemplateDraft(null);
+  const settings = isTemplate ? plannerTemplateDraft.settings : (plan && plan.settings || { auto_shutdown: true, preempt_coinfarm: true, resume_interrupted: true, allow_fallback: true });
   plannerDom.autoShutdown.checked = settings.auto_shutdown !== false;
   plannerDom.preempt.checked = settings.preempt_coinfarm !== false;
   plannerDom.resume.checked = settings.resume_interrupted !== false;
   plannerDom.allowFallback.checked = settings.allow_fallback !== false;
-  plannerDom.power.textContent = info.sleep_guard_active ? "Windows空闲防睡眠：已开启（允许关显示器）" : "待命：不阻止系统睡眠";
   const state = info.scheduler || {};
   const phases = { idle: "空闲", queued: "已排入设备任务", running: "正在执行自动周期", waiting: "等待下一到期时间",
     waiting_retry: "到期未完成，准备重查", preempt_requested: "等待金币安全暂停", paused: "已暂停派发", completed: "计划全部完成", needs_attention: "需人工处理" };
   const phaseText = phases[state.phase] || "等待指令";
   plannerDom.scheduler.textContent = `调度器：${phaseText}` + (state.next_wake_at ? ` · 下次 ${formatTime(state.next_wake_at, true)}` : "");
+  const actionsEl = plannerDom.start.closest(".planner-actions");
+  const runsEl = plannerDom.runs.closest(".planner-runs");
+  if (isTemplate) {
+    renderPlannerTemplateEditor(info);
+    const draft = plannerTemplateDraft;
+    plannerDom.modeNote.textContent = draft.id ? `正在编辑每日模板：${draft.name || "未命名"} · 保存后不影响其它模板或今日计划` : "正在编辑新每日模板 · 配置后保存，以后每天可一键套用";
+    plannerDom.modeNote.classList.add("is-template");
+    plannerDom.power.textContent = "模板模式：不会启动/暂停/关机；今日调度保持原样";
+    plannerDom.next.textContent = "📋 在模板模式里配置每日常用步骤、次数/优先级/补位和四个开关；保存模板后回到“套用并启动今日”。当前今日计划不会被这里的操作改变。";
+    const steps = draft.steps || [];
+    plannerDom.steps.innerHTML = steps.length ? steps.map((s, i) => {
+      const meta = plannerItemMeta(s.item_id);
+      return `<div class="planner-step ${s.is_fallback ? "is-fallback" : ""}">
+        <span class="planner-step-seq">${pad2(i + 1)}</span>
+        <span class="planner-step-name">${esc(s.name || meta.name || s.item_id)}<small>${esc(meta.duration || "?")}</small></span>
+        <span class="planner-step-prio">P${s.priority}${s.is_fallback ? " · 补位" : ""}</span>
+        <span class="planner-step-state">模板</span>
+        <span class="planner-step-btns"><button type="button" data-planner-move="up" data-step-id="${i}" ${i <= 0 ? "disabled" : ""} title="上移">↑</button><button type="button" data-planner-move="down" data-step-id="${i}" ${i >= steps.length - 1 ? "disabled" : ""} title="下移">↓</button><button type="button" data-planner-delete="${i}" title="从模板移除这一份">×</button></span>
+      </div>`;
+    }).join("") : `<p class="planner-empty">这个模板还没有步骤。通过上方“目标植物”打开分页图鉴（含图标、关卡、时长、剩余次数和状态），选好次数/优先级后点“加入队列”。也可点“从今日计划复制”。</p>`;
+    actionsEl.hidden = true;
+    runsEl.hidden = true;
+    return;
+  }
+  plannerDom.modeNote.textContent = plan && plan.settings && plan.settings.template_name
+    ? `正在编辑：今日计划 · 来自模板「${plan.settings.template_name}」${plan.settings.template_applied_at ? `（${formatTime(plan.settings.template_applied_at, true)}套用）` : ""}`
+    : "正在编辑：今日计划（只影响今天）";
+  plannerDom.modeNote.classList.remove("is-template");
+  actionsEl.hidden = false;
+  runsEl.hidden = false;
+  plannerDom.power.textContent = info.sleep_guard_active ? "Windows空闲防睡眠：已开启（允许关显示器）" : "待命：不阻止系统睡眠";
   if (plan && plan.status === "needs_attention") {
     plannerDom.next.textContent = `⚠ 需处理：${settings.last_error || "自动周期未完成"}。已出发的探险仍在游戏里；核对后用“恢复计划”重新对账。`;
   } else if (plan && ["active", "paused"].includes(plan.status) && state.next_wake_at) {
@@ -918,7 +1191,7 @@ function renderPlanner() {
   } else if (plan && plan.status === "cancelled") {
     plannerDom.next.textContent = "计划已取消；已经出发的探险不会撤销，仍可在游戏/手动扫描中处理。";
   } else {
-    plannerDom.next.textContent = "添加目标并点击“开始自动计划”：会立即领取已完成、按空闲小队派发，然后关闭MuMu等下一次到期。";
+    plannerDom.next.textContent = `添加目标并点击“开始自动计划”：会立即领取已完成、按空闲小队派发，然后关闭MuMu等下一次到期。${plan && plan.status === "planning" && plan.steps && plan.steps.length ? ` 当前草稿共${plan.steps.length}步。` : ""}`;
   }
   const steps = plan && plan.steps || [];
   const planned = steps.filter((s) => s.state === "planned");
@@ -934,7 +1207,7 @@ function renderPlanner() {
       <span class="planner-step-state">${esc(ss[0])}</span>
       <span class="planner-step-btns"><button type="button" data-planner-move="up" data-step-id="${s.id}" ${!editable || pi <= 0 ? "disabled" : ""} title="上移">↑</button><button type="button" data-planner-move="down" data-step-id="${s.id}" ${!editable || pi >= planned.length - 1 ? "disabled" : ""} title="下移">↓</button><button type="button" data-planner-delete="${s.id}" ${!editable ? "disabled" : ""} title="移除待命步骤">×</button></span>
     </div>`;
-  }).join("") : `<p class="planner-empty">还没有步骤。先点上方同步探险状态，再选择植物、次数和优先级。</p>`;
+  }).join("") : `<p class="planner-empty">还没有步骤。点上方“目标植物”打开分页图鉴，挑选植物并设置次数/优先级后加入队列；或到“每日模板”一键套用常用配置。</p>`;
   const runLabels = { starting: "准备中", exploring: "探险中", due: "到期待领取", claiming: "领取中", claimed: "已领取", reconciled: "已对账关闭", failed: "失败", cancelled: "已取消" };
   const runs = info.recent_runs || [];
   plannerDom.runs.innerHTML = runs.length ? runs.slice(0, 12).map((r) => `<span class="planner-run-chip is-${esc(r.status)}"><b>${esc(plannerItemMeta(r.item_id).name)}</b>${esc(runLabels[r.status] || r.status)} · ${esc(formatTime(r.claimed_at || r.finished_at || r.due_at, true))}${r.source === "adopted_local_estimate" ? " · 历史接管" : ""}</span>`).join("") : `<span class="planner-empty">暂无运行记录</span>`;
@@ -1141,16 +1414,96 @@ function bindEvents() {
   dom.btnStart.addEventListener("click", requestStart);
   dom.btnCancel.addEventListener("click", requestCancel);
   claimDom.button.addEventListener("click", requestClaim);
+  plannerDom.modeToday.addEventListener("click", () => { if (plannerMode !== "today") setPlannerMode("today"); });
+  plannerDom.modeTemplate.addEventListener("click", () => { if (plannerMode !== "template") setPlannerMode("template"); });
+  plannerDom.itemButton.addEventListener("click", openPlannerPicker);
+  plannerDom.pickerClose.addEventListener("click", () => closePlannerPicker());
+  plannerDom.pickerDone.addEventListener("click", () => closePlannerPicker());
+  plannerDom.picker.addEventListener("click", (e) => { if (e.target === plannerDom.picker) closePlannerPicker(); });
+  plannerDom.pickerSearch.addEventListener("input", () => { plannerPicker.query = plannerDom.pickerSearch.value; plannerPicker.page = 1; renderPlannerPicker(); });
+  plannerDom.pickerFilters.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-pick-filter]");
+    if (!btn) return;
+    plannerPicker.status = btn.dataset.pickFilter; plannerPicker.page = 1; renderPlannerPicker();
+  });
+  plannerDom.pickerGrid.addEventListener("click", (e) => {
+    const card = e.target.closest("[data-pick-id]");
+    if (card) choosePlannerItem(card.dataset.pickId);
+  });
+  plannerDom.pickerPages.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-picker-page]");
+    if (!btn) return;
+    plannerPicker.page = Number(btn.dataset.pickerPage) || 1;
+    renderPlannerPicker(); plannerDom.pickerGrid.scrollTop = 0;
+  });
+  plannerDom.pickerPrev.addEventListener("click", () => { plannerPicker.page -= 1; renderPlannerPicker(); plannerDom.pickerGrid.scrollTop = 0; });
+  plannerDom.pickerNext.addEventListener("click", () => { plannerPicker.page += 1; renderPlannerPicker(); plannerDom.pickerGrid.scrollTop = 0; });
+  plannerDom.templateName.addEventListener("input", () => {
+    if (!plannerTemplateDraft) return;
+    plannerTemplateDraft.name = plannerDom.templateName.value;
+    markPlannerTemplateDirty();
+    renderPlannerTemplateEditor(overview.adventure_planning || {});
+  });
+  plannerDom.templateSelect.addEventListener("change", () => {
+    if (plannerTemplateDirty) {
+      toast("当前模板有未保存修改，请先保存或点“放弃修改”，再切换模板。", "error");
+      plannerDom.templateSelect.value = plannerTemplateDraft && plannerTemplateDraft.id || "";
+      return;
+    }
+    const tpl = (overview.adventure_planning.templates || []).find((t) => t.id === plannerDom.templateSelect.value);
+    setPlannerTemplateDraft(tpl || null);
+    renderPlanner();
+  });
+  plannerDom.templateNew.addEventListener("click", () => {
+    if (plannerTemplateDirty) { toast("当前模板有未保存修改，请先保存或点“放弃修改”，再新建模板。", "error"); return; }
+    setPlannerTemplateDraft(null);
+    renderPlanner();
+  });
+  plannerDom.templateCopy.addEventListener("click", copyTodayPlanToTemplate);
+  plannerDom.templateSave.addEventListener("click", () => savePlannerTemplate(false));
+  plannerDom.templateSaveAs.addEventListener("click", () => savePlannerTemplate(true));
+  plannerDom.templateDiscard.addEventListener("click", () => {
+    if (!plannerTemplateDirty) return;
+    const saved = plannerTemplateDraft && plannerTemplateDraft.id
+      ? (overview.adventure_planning.templates || []).find((t) => t.id === plannerTemplateDraft.id) : null;
+    setPlannerTemplateDraft(saved || null);
+    renderPlanner();
+    toast(saved ? "已放弃未保存修改，恢复为已保存模板。" : "已放弃未保存的新模板。", "info");
+  });
+  plannerDom.templateDelete.addEventListener("click", deletePlannerTemplate);
+  plannerDom.templateApplyStart.addEventListener("click", () => applyPlannerTemplate(true));
+  plannerDom.templateApplyDraft.addEventListener("click", () => applyPlannerTemplate(false));
   plannerDom.add.addEventListener("click", async () => {
     const info = overview && overview.adventure_planning || {};
     const count = Number(plannerDom.count.value);
     if (!Number.isInteger(count) || count < 1 || count > 30) { toast("加入次数请输入1–30的整数。", "error"); return; }
+    if (!plannerSelectedItemId) { toast("请先从分页图鉴选择目标植物。", "error"); return; }
+    if (plannerMode === "template") {
+      if (!plannerTemplateDraft) setPlannerTemplateDraft(null);
+      const meta = plannerItemMeta(plannerSelectedItemId);
+      for (let i = 0; i < count; i++) plannerTemplateDraft.steps.push({ item_id: plannerSelectedItemId, priority: Number(plannerDom.priority.value), is_fallback: plannerDom.fallback.checked, name: meta.name, duration_seconds: meta.duration_seconds });
+      markPlannerTemplateDirty();
+      renderPlanner();
+      toast(`已向模板草稿加入 ${count} 次 ${meta.name}；记得点“保存模板”。`, "info");
+      return;
+    }
     const steps = plannerPlanned(info);
-    for (let i = 0; i < count; i++) steps.push({ item_id: plannerDom.item.value, priority: Number(plannerDom.priority.value), is_fallback: plannerDom.fallback.checked });
-    await plannerSave(steps, `已加入 ${count} 次 ${plannerItemMeta(plannerDom.item.value).name}；相同植物会自动串行等待。`);
+    for (let i = 0; i < count; i++) steps.push({ item_id: plannerSelectedItemId, priority: Number(plannerDom.priority.value), is_fallback: plannerDom.fallback.checked });
+    await plannerSave(steps, `已加入 ${count} 次 ${plannerItemMeta(plannerSelectedItemId).name}；相同植物会自动串行等待。`);
   });
   plannerDom.recommend.addEventListener("click", async () => {
     const info = overview && overview.adventure_planning || {};
+    if (plannerMode === "template") {
+      if (!plannerTemplateDraft || !plannerTemplateDraft.steps.length) { toast("先向模板草稿加入至少一个步骤。", "error"); return; }
+      try {
+        const data = await api("/api/adventure-plans/recommend", { method: "POST", body: JSON.stringify({ steps: plannerTemplateStepsForApi(plannerTemplateDraft.steps) }) });
+        plannerTemplateDraft.steps = data.steps;
+        markPlannerTemplateDirty();
+        renderPlanner();
+        toast("已按推荐规则重排模板草稿：优先级优先，同优先级长耗时先派；保存模板后生效。", "success");
+      } catch (err) { toast(err.message, "error"); }
+      return;
+    }
     const steps = plannerPlanned(info);
     if (!steps.length) { toast("先加入至少一个待命步骤。", "error"); return; }
     try {
@@ -1161,6 +1514,21 @@ function bindEvents() {
   plannerDom.steps.addEventListener("click", async (e) => {
     const btn = e.target.closest("[data-planner-move],[data-planner-delete]");
     if (!btn || btn.disabled) return;
+    if (plannerMode === "template") {
+      if (!plannerTemplateDraft) return;
+      const steps = plannerTemplateDraft.steps;
+      if (btn.dataset.plannerDelete !== undefined) {
+        const index = Number(btn.dataset.plannerDelete);
+        if (index >= 0 && index < steps.length) steps.splice(index, 1);
+      } else {
+        const index = Number(btn.dataset.stepId);
+        const target = btn.dataset.plannerMove === "up" ? index - 1 : index + 1;
+        if (index >= 0 && target >= 0 && target < steps.length) [steps[index], steps[target]] = [steps[target], steps[index]];
+      }
+      markPlannerTemplateDirty();
+      renderPlanner();
+      return;
+    }
     const info = overview && overview.adventure_planning || {};
     let steps = plannerPlanned(info);
     if (btn.dataset.plannerDelete) {
@@ -1179,6 +1547,14 @@ function bindEvents() {
   });
   for (const box of [plannerDom.autoShutdown, plannerDom.preempt, plannerDom.resume, plannerDom.allowFallback]) {
     box.addEventListener("change", async () => {
+      if (plannerMode === "template") {
+        if (!plannerTemplateDraft) return;
+        const keys = { plannerAutoShutdown: "auto_shutdown", plannerPreempt: "preempt_coinfarm", plannerResume: "resume_interrupted", plannerAllowFallback: "allow_fallback" };
+        plannerTemplateDraft.settings[keys[box.id]] = box.checked;
+        markPlannerTemplateDirty();
+        renderPlanner();
+        return;
+      }
       const info = overview && overview.adventure_planning || {};
       await plannerSave(plannerPlanned(info), "计划设置已保存。");
     });
@@ -1251,7 +1627,9 @@ function bindEvents() {
   dom.btnClearSelection.addEventListener("click", () => { selected.clear(); renderWorlds(true); renderAll(); });
   $$(".nav-item.is-planned").forEach((btn) => btn.addEventListener("click", () => toast(btn.dataset.soon || "该功能位已预留。", "info")));
   document.addEventListener("keydown", (e) => {
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+    if (e.key === "Escape" && plannerDom.picker && !plannerDom.picker.hidden) {
+      closePlannerPicker();
+    } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
       e.preventDefault(); dom.search.focus(); dom.search.select();
     } else if (e.key === "Escape" && document.activeElement === dom.search && dom.search.value) {
       dom.search.value = ""; searchTerm = ""; renderWorlds(true);

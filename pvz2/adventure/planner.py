@@ -117,3 +117,67 @@ def validate_plan_steps(steps: list[dict], catalog: dict, states: dict[str, dict
         out.append({"item_id": item_id, "priority": priority, "is_fallback": fallback,
                     "name": by[item_id].get("name"), "duration_seconds": by[item_id].get("duration_seconds")})
     return out, None
+
+
+def validate_template_steps(steps: list[dict], catalog: dict) -> tuple[list[dict], str | None]:
+    """每日模板只校验静态合法性，不绑定今天的剩余次数。
+
+    同一种植物可在模板里配置多次；实际当天能用几次由套用时按最新实屏余量裁剪。
+    """
+    by = {x["id"]: x for x in catalog["items"]}
+    if not isinstance(steps, list) or not steps:
+        return [], "模板至少需要一个植物步骤"
+    if len(steps) > 200:
+        return [], "单个模板最多200个步骤"
+    out, counts = [], {}
+    for raw in steps:
+        if not isinstance(raw, dict) or raw.get("item_id") not in by:
+            return [], f"未知植物步骤 {raw.get('item_id') if isinstance(raw, dict) else raw!r}"
+        iid = raw["item_id"]
+        try:
+            priority = int(raw.get("priority", 2))
+        except (TypeError, ValueError):
+            return [], f"{iid}: priority 必须是整数"
+        if not 0 <= priority <= 9:
+            return [], f"{iid}: priority 必须在 0–9（越小越优先）"
+        counts[iid] = counts.get(iid, 0) + 1
+        if counts[iid] > 30:
+            return [], f"{by[iid].get('name') or iid}: 单模板最多30次"
+        out.append({"item_id": iid, "priority": priority, "is_fallback": bool(raw.get("is_fallback", False)),
+                    "name": by[iid].get("name"), "duration_seconds": by[iid].get("duration_seconds")})
+    return out, None
+
+
+def fit_template_to_current_state(steps: list[dict], catalog: dict, states: dict[str, dict],
+                                  active_runs: list[dict] | None = None) -> tuple[list[dict], list[dict]]:
+    """把模板按今日余量装进草稿：顺序/优先级/补位不变，配额不足的副本跳过并报告。
+
+    使用与手工保存完全相同的 validate_plan_steps 规则（未知次数/同植物占用/耗尽都不猜），
+    因而不会生成一个保存时会被拒绝的计划。返回(可套用步骤, 被削减说明)。
+    """
+    active_runs = active_runs or []
+    chosen: list[dict] = []
+    report: dict[str, dict] = {}
+    for raw in steps:
+        iid = raw.get("item_id")
+        item = next((x for x in catalog["items"] if x["id"] == iid), None)
+        if item is None:
+            continue
+        info = report.setdefault(iid, {"item_id": iid, "name": item.get("name") or iid,
+                                      "requested": 0, "applied": 0, "reason": ""})
+        info["requested"] += 1
+        candidate = {"item_id": iid, "priority": raw.get("priority", 2), "is_fallback": bool(raw.get("is_fallback", False))}
+        accepted, err = validate_plan_steps(chosen + [candidate], catalog, states, active_runs)
+        if err is None:
+            chosen = accepted
+            info["applied"] += 1
+        else:
+            info["reason"] = err
+    adjustments = []
+    for raw in steps:
+        iid = raw.get("item_id")
+        info = report.get(iid)
+        if info and info["requested"] > info["applied"] and info not in adjustments:
+            info["available"] = info["applied"]
+            adjustments.append(info)
+    return chosen, adjustments
