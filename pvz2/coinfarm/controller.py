@@ -73,9 +73,10 @@ class CoinfarmController:
         self.log = emit
         self.should_stop = should_stop or (lambda: False)
         self.on_progress = on_progress or (lambda p, s: None)
-        # 从地图启动时会实时OCR顶部余额；若从选植物界面启动，handler可传入
-        # 上一次已保存的余额作为收益基准，避免新卡组首轮显示“收益未知”。
-        self.last_known_balance: int | None = starting_balance
+        # starting_balance 仅保留为旧调用兼容参数，绝不再拿历史账本当本次起点。
+        # 每次 run 开始都会先回主世界地图，实时 OCR 顶部余额并重置 last_known_balance。
+        self.last_known_balance: int | None = None
+        self.run_baseline: int | None = None
         self.in_pause_menu = False
         self.round_deadline: float | None = None
         self.round_no: int = 0
@@ -101,6 +102,48 @@ class CoinfarmController:
             return self.ctx.save_shot(tag)
         except Exception:
             return ""
+
+    def _read_map_balance_checked(self, *, minimum: int | None = None,
+                                  expected: int | None = None,
+                                  tries: int | None = None):
+        """读取地图顶部金币；短暂重试吸收过渡帧，拒绝明显缺位/不合理的部分读数。"""
+        tries = int(self.cfg.get("map_balance_read_retries", 10)) if tries is None else tries
+        interval = float(self.cfg.get("map_balance_read_interval_seconds", 0.18))
+        last = None
+        rgb = None
+        first_ok = None
+        for i in range(max(1, tries)):
+            rgb = self.frame()
+            reading = self.vision.read_map_balance(rgb)
+            last = reading
+            if reading.value is not None and (minimum is None or reading.value >= minimum):
+                if expected is None or reading.value == expected:
+                    return reading, rgb
+                if first_ok is None:
+                    first_ok = (reading, rgb)
+            if i + 1 < tries:
+                time.sleep(interval)
+        if first_ok is not None:
+            return first_ok
+        return last, rgb
+
+    def _refresh_run_baseline(self):
+        """本次运行的唯一统计起点：必须在主世界地图上实时读到金币。"""
+        reading, _ = self._read_map_balance_checked()
+        if reading is None or reading.value is None:
+            shot = self._save("coinfarm_map_balance_unreadable")
+            raise CoinfarmError(
+                f"无法实时读取主世界地图顶部金币余额（读数={getattr(reading, 'text', '')!r}），"
+                f"本次不沿用历史余额也不开始统计；现场：{shot}"
+            )
+        self.run_baseline = int(reading.value)
+        self.last_known_balance = int(reading.value)
+        self.log(
+            f"  💰 本次起始金币余额（主世界地图实时读取，已重置统计）：{reading.text}"
+            f"（{reading.value}）",
+            level="success", data={"starting_balance": reading.value, "text": reading.text},
+        )
+        return reading
 
     def _wait_for(self, predicate, timeout: float, desc: str, interval: float = 0.38):
         deadline = time.monotonic() + timeout
@@ -134,29 +177,44 @@ class CoinfarmController:
         return rgb
 
     def _wait_chooser_ready(self, timeout: float, desc: str):
-        """等标题满分、开始按钮紫色且卡槽数连续两帧一致，吸收重开/首进的时间漂移。"""
+        """等选卡标题和左槽布局稳定，吸收重开/首进的时间漂移。
+
+        开始按钮只在8槽完整时才是紫色；首次进入时如果服务器/存档还是旧卡组（例如5/8），
+        按钮会是禁用暗色，不能把“按钮已紫”当成选卡页就绪的必要条件。调用方随后会
+        自动清空重选；真正要开局前由 _start_setup 单独等按钮可点。
+        """
         rgb = self._wait_for(self.vision.has_chooser, timeout, desc, interval=0.2)
         deadline = time.monotonic() + 7.0
-        required = int(self.cfg.get("chooser_stable_samples", 2))
+        required = max(1, int(self.cfg.get("chooser_stable_samples", 2)))
+        min_settle = float(self.cfg.get("chooser_min_settle_seconds", 0.55))
+        seen_at = time.monotonic()
         previous = None
         streak = 0
+        last_title = -1.0
+        last_filled = None
+        last_button = None
         while time.monotonic() < deadline:
             rgb = self.frame()
-            title = self.vision.match(rgb, "chooser_title")[0]
+            last_title = self.vision.match(rgb, "chooser_title")[0]
             filled = self.vision.deck_filled_count(rgb)
-            button_ready = self.vision.is_purple_button(rgb, (1565, 955, 1900, 1050), 0.24)
-            key = (filled, button_ready)
-            if title >= 0.98 and button_ready:
-                streak = streak + 1 if key == previous else 1
-                previous = key
-                if streak >= required:
+            last_button = self.vision.is_purple_button(rgb, (1565, 955, 1900, 1050), 0.24)
+            last_filled = filled
+            if last_title >= 0.98:
+                streak = streak + 1 if filled == previous else 1
+                previous = filled
+                # 满槽且按钮紫色可立即放行；卡槽未满/按钮暗色时至少等最小入场稳定窗，
+                # 然后只要标题和占用数稳定就交给自动选卡，不再等到超时。
+                if streak >= required and (last_button or time.monotonic() - seen_at >= min_settle):
                     return rgb
             else:
                 streak = 0
                 previous = None
             time.sleep(0.12)
         shot = self._save("coinfarm_chooser_not_stable")
-        raise CoinfarmError(f"等待「{desc}」稳定超时：卡槽/开始按钮仍在变化；现场：{shot}")
+        raise CoinfarmError(
+            f"等待「{desc}」稳定超时：标题分={last_title:.3f}，已填槽={last_filled}，"
+            f"开始按钮可点={last_button}，连续稳定={streak}/{required}；现场：{shot}"
+        )
 
     # ------------------------------------------------------------ navigation
 
@@ -238,12 +296,41 @@ class CoinfarmController:
                 )
             idx = seen
             self.log(f"    星系第{steps}步：{'手指向左划' if direction == 'plus' else '手指向右划'}慢滑 → 「{order[idx] if idx < len(order) else idx}」索引{idx}")
-        score, center = self.vision.galaxy_kungfu(rgb)
-        # 绿点索引是主判据；中心岛动画/星星粒子会让模板分在0.92~0.999波动。
-        if score < 0.86 or center is None:
+        # 18格绿点横坐标是主判据（逐格标定）；中心大岛模板包含云/粒子/高亮动画，
+        # 到站后刚停稳时可能只有0.35~0.87，不能因动画帧误判成“不是功夫世界”。
+        # 到站后短暂轮询等模板恢复；若始终偏低但绿点仍是目标索引，则记录警告并以索引为准。
+        settle_timeout = float(self.cfg.get("galaxy_settle_timeout_seconds", 2.5))
+        settle_deadline = time.monotonic() + settle_timeout
+        min_score = float(self.cfg.get("galaxy_center_min_score", 0.86))
+        score, center = -1.0, None
+        seen_target = idx
+        confirmed = False
+        while True:
+            rgb = self.frame()
+            seen_target, _dot = self.vision.galaxy_index(rgb)
+            score, center = self.vision.galaxy_kungfu(rgb)
+            if seen_target == target and center is not None and score >= min_score:
+                confirmed = True
+                break
+            if time.monotonic() >= settle_deadline:
+                break
+            time.sleep(0.16)
+        if seen_target != target:
             shot = self._save("coinfarm_galaxy_center_mismatch")
-            raise CoinfarmError(f"绿点到位但中心不是已标定的功夫世界（分{score:.2f}）；现场：{shot}")
-        self.log(f"  ✅ 星系共18个世界；从「{start_name}」仅{steps}步居中「功夫世界」（模板分 {score:.2f}）")
+            raise CoinfarmError(
+                f"到站等待后绿点索引不再是功夫世界（期望{target}，读到{seen_target}）；现场：{shot}"
+            )
+        if confirmed:
+            self.log(
+                f"  ✅ 星系共18个世界；从「{start_name}」仅{steps}步居中「功夫世界」"
+                f"（绿点索引{target}，中心模板分 {score:.2f}）"
+            )
+        else:
+            self.log(
+                f"  ⚠ 星系绿点已稳定停在索引{target}「功夫世界」；中心岛模板分 {score:.2f} 偏低"
+                f"（中心岛/云粒子仍在动画）。按唯一绿点索引判定为目标世界并继续，不因动画帧误报",
+                level="warning", data={"galaxy_index": target, "galaxy_center_score": round(float(score), 4)},
+            )
         self._tap(*self.ui["galaxy_kungfu"], why="选择功夫世界")
         time.sleep(1.8)
         self._tap(*self.ui["world_enter"], why="进入功夫世界")
@@ -253,10 +340,7 @@ class CoinfarmController:
         rgb = self.frame()
         score, center = self.vision.map_node18(rgb)
         if score >= 0.72 and center is not None:
-            cr = self.vision.read_map_balance(rgb)
-            if cr.value is not None:
-                self.last_known_balance = cr.value
-                self.log(f"  地图金币余额读数：{cr.text}")
+            self._refresh_run_baseline()
             return center
         # 不在当前视野：先从星系保证选中功夫世界，再沿地图向左拖动寻找18关。
         self.log("  [导航] 当前视野没有第18关，经星系选择功夫世界")
@@ -264,10 +348,7 @@ class CoinfarmController:
         for direction in ("left", "right"):
             center = self._find_node18(direction=direction, tries=9)
             if center:
-                rgb = self.frame()
-                cr = self.vision.read_map_balance(rgb)
-                if cr.value is not None:
-                    self.last_known_balance = cr.value
+                self._refresh_run_baseline()
                 return center
         shot = self._save("coinfarm_node18_not_found")
         raise CoinfarmError(f"功夫世界地图上未找到第18关节点；现场：{shot}")
@@ -362,6 +443,7 @@ class CoinfarmController:
                       "radish": "white_radish"}[name]
         min_score = {"original": 0.90, "imitater": 0.82, "radish": 0.88}[name]
         stable_samples = 0
+        total_good_samples = 0
         while time.monotonic() < deadline:
             time.sleep(0.25)
             rgb = self.frame()
@@ -369,6 +451,7 @@ class CoinfarmController:
             scores = self.vision.deck_scores(rgb)
             if last_count >= expected_count and scores[target_key] >= min_score:
                 stable_samples += 1
+                total_good_samples += 1
             else:
                 stable_samples = 0
             if stable_samples >= 2:
@@ -377,7 +460,7 @@ class CoinfarmController:
             f"  ➕ 点击{label}后：左槽已填{last_count}/8，"
             f"复核分 original={scores['original_sunflower']:.3f}, "
             f"imitater={scores['imitater_sunflower']:.3f}, radish={scores['white_radish']:.3f}"
-            f"，目标槽稳定采样={stable_samples}/2"
+            f"，目标槽稳定采样={stable_samples}/2，累计达标帧={total_good_samples}"
         )
         if last_count < expected_count:
             shot = self._save(f"coinfarm_seed_{name}_click_failed")
@@ -392,9 +475,21 @@ class CoinfarmController:
         if name == "radish" and scores["white_radish"] < 0.88:
             shot = self._save("coinfarm_seed_radish_mismatch")
             raise CoinfarmError(f"点击后第3槽不是白萝卜（分{scores['white_radish']:.3f}）；现场：{shot}")
+        # 选卡后的详情面板/入场动画可能让中间偶发一帧读数不达标；只要确认窗口结束时
+        # 真实画面已是“数量够 + 目标槽模板达原阈值”，就不能因为连续计数被清零而误报。
+        # 真错卡在最终状态仍低于阈值，会走上面的 mismatch 分支被拒绝。
         if stable_samples < 2:
-            shot = self._save(f"coinfarm_seed_{name}_not_stable")
-            raise CoinfarmError(f"点击{label}后目标卡面未连续稳定达标（{stable_samples}/2）；现场：{shot}")
+            if total_good_samples < 1:
+                shot = self._save(f"coinfarm_seed_{name}_not_stable")
+                raise CoinfarmError(f"点击{label}后目标卡面未达标（累计达标帧{total_good_samples}）；现场：{shot}")
+            self.log(
+                f"  ℹ 点击{label}后偶发过渡帧打断了连续计数，但确认窗口末尾的最终卡槽已达标"
+                f"（数量{last_count}/{expected_count}，{target_key}={scores[target_key]:.3f}≥{min_score:.2f}），"
+                "以最终实屏状态判定选中成功，不误报",
+                level="warning", data={"seed": name, "stable_samples": stable_samples,
+                                      "total_good_samples": total_good_samples,
+                                      "target_score": round(float(scores[target_key]), 4)},
+            )
         self.log(f"  ✅ 已自动选中：{label}（列表滚动态第{step}格）", level="success")
         return rgb
 
@@ -815,6 +910,19 @@ class CoinfarmController:
         first = None
         total_strokes = 0
         evidence = ""
+        rejected_all = []
+        before_round = self.last_known_balance
+        yield_cap = int(cfg.get("round_yield_cap", 5000))
+
+        def plausible(r):
+            """金币条会出现逐位滚动/淡入；相对本轮起点明显缺位或超上限的读数不是终值。"""
+            if not r.present or r.value is None:
+                return False
+            if before_round is None:
+                return True
+            delta = int(r.value) - int(before_round)
+            return 0 <= delta <= yield_cap
+
         round_limit = self.round_deadline if self.round_deadline is not None else float("inf")
         for cycle in range(1, max_cycles + 1):
             # 一轮总预算默认60s：不再启动一个注定跨过边界的3.5s划屏周期，给暂停留余量。
@@ -823,10 +931,45 @@ class CoinfarmController:
                 break
             strokes, elapsed = self._run_sweeps()
             total_strokes += strokes
-            time.sleep(float(cfg.get("sweep_settle_seconds", 0.18)))
+            time.sleep(float(cfg.get("sweep_settle_seconds", 0.12)))
             rgb = self.frame()
             reading = self.vision.read_counter(rgb)
-            if reading.present:
+            rejected = []
+            if (before_round is not None and reading.present
+                    and not (last_fp is not None and reading.fingerprint == last_fp)):
+                # 截图可能在金币数字仍逐位滚动时命中（历史日志出现 6704、64,124 等半截值）。
+                # 先短轮询到“两个连续帧都是同一组完整数字”，再交给跨周期稳定计数；
+                # 不完整读数仅记入审计，绝不充当 first/final，更不用于收益。
+                poll = float(cfg.get("counter_confirm_interval_seconds", 0.14))
+                confirm_deadline = time.monotonic() + float(cfg.get("counter_confirm_window_seconds", 2.0))
+                last_valid = None
+                same = 0
+                while True:
+                    if plausible(reading):
+                        if last_valid is not None and reading.fingerprint == last_valid.fingerprint:
+                            same += 1
+                        else:
+                            same = 1
+                        last_valid = reading
+                        if same >= 2:
+                            break
+                    elif reading.present:
+                        rejected.append({"text": reading.text or "?", "value": reading.value})
+                    if not reading.present:
+                        break
+                    if time.monotonic() >= confirm_deadline:
+                        break
+                    time.sleep(poll)
+                    rgb = self.frame()
+                    reading = self.vision.read_counter(rgb)
+                if last_valid is not None:
+                    reading = last_valid
+                if rejected:
+                    rejected_all.extend(
+                        {"cycle": cycle, **item} for item in rejected
+                    )
+            accepted = plausible(reading)
+            if accepted:
                 if first is None:
                     first = reading
                     # 留一张右下角金币读数实际可见的证据帧。
@@ -837,20 +980,34 @@ class CoinfarmController:
                     stable = 0
                 last_fp = reading.fingerprint
                 final = reading
-            elif last_fp is not None:
+            elif not reading.present and last_fp is not None:
                 # 计数条只在新金币入账时显示；收完一轮后消失也表示不再变化。
                 stable += 1
+                # 实机确认：完整终值在第一周期已读出，第二周期19条划屏后计数条消失，
+                # 说明金币已收完，可以立刻收手进入下一轮，不再白扫第三周期。
+                # 只有“划完完整周期后消失”才直接收稳；若第二周期仍显示同值，继续按
+                # stable_samples=2 再确认一个周期，避免把暂时相同的读数当作终值。
+                if (bool(cfg.get("finish_on_counter_disappeared", True))
+                        and cycle >= 2 and stable < stable_required):
+                    stable = stable_required
+            elif reading.present:
+                # 仍是滚动中的不完整读数：本周期不算确认，也不覆盖已见到的完整终值。
+                stable = 0
+            raw_spin = reading.text or ("已消失" if not reading.present and last_fp else "未出现")
+            if reading.present and not accepted:
+                raw_spin = f"{raw_spin}（不完整/过渡读数，忽略）"
             cycles.append(
                 {
                     "cycle": cycle, "strokes": strokes, "seconds": round(elapsed, 2),
                     "present": reading.present, "counter": reading.text or None,
                     "value": reading.value, "fingerprint": reading.fingerprint, "stable": stable,
+                    "accepted": accepted, "rejected_readings": rejected,
                     "since_trigger": round(time.monotonic() - trigger_at, 2),
                 }
             )
             self.log(
                 f"  收集第 {cycle} 轮：{strokes} 条划屏耗时 {elapsed:.2f}s；"
-                f"右下角金币={reading.text or ('已消失' if last_fp else '未出现')}；"
+                f"右下角金币={raw_spin}；"
                 f"稳定计数={stable}/{stable_required}（触发后 {time.monotonic() - trigger_at:.1f}s）",
                 data=cycles[-1],
             )
@@ -865,7 +1022,10 @@ class CoinfarmController:
             # 已经入账且不会把僵尸仍在进攻的战场留给用户。
         if last_fp is None:
             shot = self._save(f"coinfarm_round{round_no:02d}_no_coin_counter")
-            raise CoinfarmError(f"第 {round_no} 轮划屏后未观察到右下角金币计数，未确认收益；现场：{shot}")
+            extra = ""
+            if rejected_all:
+                extra = f"；只见到不完整/不合理的滚动读数 {len(rejected_all)} 次，未拿它们当收益"
+            raise CoinfarmError(f"第 {round_no} 轮划屏后未观察到完整金币计数{extra}；现场：{shot}")
         if stable < stable_required:
             shot = self._save(f"coinfarm_round{round_no:02d}_coins_not_settled")
             raise CoinfarmError(
@@ -880,7 +1040,7 @@ class CoinfarmController:
             "final_value": final.value if final else None,
             "fingerprint": final.fingerprint if final else last_fp,
             "first_counter": first.text if first else None,
-            "evidence": evidence,
+            "evidence": evidence, "rejected_readings": rejected_all,
         }
 
     def _pause(self):
@@ -904,8 +1064,9 @@ class CoinfarmController:
         self._tap(*self.ui["restart"], why="暂停菜单重新开始")
         self.in_pause_menu = False
         self._tap_continue_when_settled(float(self.cfg.get("prompt_timeout_seconds", 25)), "重开后的通关提示·继续")
-        self._wait_chooser_ready(float(self.cfg.get("chooser_timeout_seconds", 20)), "重开后的选择你的植物")
-        self.log("  🔁 重新开始→继续→选卡标题/按钮/8槽已稳定，确认回到选植物界面（卡组保留）")
+        rgb = self._wait_chooser_ready(float(self.cfg.get("chooser_timeout_seconds", 20)), "重开后的选择你的植物")
+        self.log("  🔁 重新开始→继续→选卡标题/卡槽已稳定，确认回到选植物界面（卡组保留，本轮不再重复校验）")
+        return rgb
 
     def _exit_to_map(self):
         if not self.in_pause_menu:
@@ -927,9 +1088,20 @@ class CoinfarmController:
                 break
         if rgb is None:
             rgb = self.frame()
-        bal = self.vision.read_map_balance(rgb)
+        # 地图顶部是本次总收益的最终口径：用重试吸收转场，优先读回与上一轮末尾一致的数值。
+        expected = self.last_known_balance
+        bal, _ = self._read_map_balance_checked(minimum=self.run_baseline, expected=expected)
+        if bal is None:
+            bal = self.vision.read_map_balance(rgb)
         if bal.value is not None:
+            if expected is not None and bal.value != expected:
+                self.log(
+                    f"  ⚠ 退出地图后的顶部金币 {bal.text} 与上一轮末尾读数 {expected} 不一致，以主世界地图实读为准",
+                    level="warning",
+                )
             self.last_known_balance = bal.value
+        else:
+            self.log("  ⚠ 已回到功夫世界地图，但顶部金币读数暂未识别；保留上一轮末尾的已验证读数", level="warning")
         self.log(
             f"  🗺 已退出关卡回到功夫世界地图；顶部金币读数：{bal.text or '未识别'}（节点分 {score:.2f}）"
         )
@@ -946,19 +1118,55 @@ class CoinfarmController:
             raise CoinfarmError(f"rounds 必须是 0（连续直到手动停）或 1..{self.cfg.get('rounds_max', 30)}")
         t0 = time.monotonic()
         self.log("金币工坊启动：目标功夫世界第18天，卡组要求原始向日葵→变身茄子→白萝卜")
+        # 新任务不得沿用上一次任务保存在账本里的历史余额（期间可能已消费/领奖）。
+        self.last_known_balance = None
+        self.run_baseline = None
         self.on_progress(4, "定位功夫世界第18天")
         rgb = self.frame()
         in_chooser_already = self.vision.has_chooser(rgb)
-        if not in_chooser_already:
-            center = self.ensure_level18_on_map()
-            self.on_progress(7, "进入第18天选植物")
-            rgb = self._enter_level(center)
-        else:
-            self.log("  当前已在选植物界面，检查卡组是否需要自动重选")
+        if in_chooser_already:
+            self.log(
+                "  当前已在选植物界面：先安全退回主世界地图，实时重读金币余额作为本次统计起点"
+                "（不沿用上一次任务的旧余额）"
+            )
+            self.on_progress(4.5, "先回主世界地图读取本次起始金币")
+            if not self.vision.has_pause_menu(rgb):
+                self._tap(*self.ui["pause"], why="选植物界面右上暂停（先回地图校准本次起始金币）")
+                pause_deadline = time.monotonic() + float(self.cfg.get("pause_timeout_seconds", 5))
+                while time.monotonic() < pause_deadline:
+                    time.sleep(0.25)
+                    rgb = self.frame()
+                    if self.vision.has_pause_menu(rgb):
+                        self.in_pause_menu = True
+                        break
+                if not self.in_pause_menu:
+                    shot = self._save("coinfarm_start_baseline_pause_not_found")
+                    raise CoinfarmError(
+                        "开始前回地图校准余额：在选植物界面点暂停后未识别到暂停菜单，未盲点返回地图；"
+                        f"现场：{shot}"
+                    )
+            self._exit_to_map()
+            rgb = self.frame()
+        elif self.vision.has_pause_menu(rgb):
+            self.in_pause_menu = True
+            self.log("  当前在暂停菜单：先安全返回主世界地图，实时重读金币余额作为本次统计起点")
+            self._exit_to_map()
+            rgb = self.frame()
+        self.on_progress(5, "在主世界地图实时重读金币余额，重置本次统计起点")
+        center = self.ensure_level18_on_map()
+        if self.run_baseline is None:
+            # ensure_level18_on_map 内已强制重新读取；此处为防御性校验，绝不回退到旧账本。
+            self._refresh_run_baseline()
+        self.on_progress(7, "进入第18天选植物")
+        rgb = self._enter_level(center)
         lineup_info = {"prepared": False, "reused_saved": False, "filled_count": 0}
         if not self.should_stop():
             self.on_progress(8, "检查并准备原始向日葵 / 变身茄子 / 白萝卜卡组")
             rgb, lineup_info = self._ensure_seed_lineup(rgb)
+            if not lineup_info.get("prepared"):
+                # 新选卡组在 _ensure_seed_lineup 返回前已校验；复用旧卡组在这里补唯一一次启动校验。
+                self._verify_deck(rgb)
+            self.log("  ✅ 启动时卡组校验完成：本次运行仅检查这一次，后续各轮不再重复读卡槽")
         records = []
         completed = 0
         stopped_by_user = False
@@ -967,11 +1175,6 @@ class CoinfarmController:
                 if self.should_stop():
                     stopped_by_user = True
                     self.log("  收到停止请求，不再开始新一轮")
-                    break
-                # 若是在选植物界面收到停止，打开暂停菜单以安全退出。
-                if not self.vision.has_pause_menu(rgb):
-                    self._verify_deck(rgb)
-                else:
                     break
                 if total_rounds:
                     pct = 10 + completed / total_rounds * 82
@@ -1029,9 +1232,7 @@ class CoinfarmController:
                         self.on_progress(pct + 3, f"第 {completed + 1} 轮：漏中金色窗口，自动重开重试")
                         if not self.vision.has_pause_menu(self.frame()):
                             self._pause()
-                        self._restart_to_chooser()
-                        rgb = self.frame()
-                        self._verify_deck(rgb)
+                        rgb = self._restart_to_chooser()
                         continue
                     attempt_records.append({
                         "attempt": attempt_index + 1, "result": "golden_coin_window_ok",
@@ -1092,8 +1293,7 @@ class CoinfarmController:
                 stopped_by_user = bool(self.should_stop())
                 if stopped_by_user or (total_rounds and completed >= total_rounds):
                     break
-                self._restart_to_chooser()
-                rgb = self.frame()
+                rgb = self._restart_to_chooser()
             # 安全收尾：不管自然完成还是用户停止，都从暂停菜单回到地图。
             self.on_progress(95, "暂停并安全退出到功夫世界地图")
             exit_info = {}
@@ -1125,13 +1325,15 @@ class CoinfarmController:
             "requested_rounds": total_rounds, "completed_rounds": completed,
             "stopped_by_user": stopped_by_user,
             "rounds": records, "elapsed_seconds": round(time.monotonic() - t0, 2),
-            "coin_balance_before": records[0]["coin_balance_before"] if records else self.last_known_balance,
+            "coin_balance_before": self.run_baseline,
             "coin_balance_after": self.last_known_balance,
             "coins_gained": (
-                self.last_known_balance - records[0]["coin_balance_before"]
-                if records and self.last_known_balance is not None and records[0]["coin_balance_before"] is not None
+                self.last_known_balance - self.run_baseline
+                if self.last_known_balance is not None and self.run_baseline is not None
                 else None
             ),
+            "baseline_source": "main_world_map_live_ocr_at_run_start",
+            "deck_checked_once_at_start": True,
             "exit": exit_info,
         }
         self.on_progress(100, "金币工坊任务完成")

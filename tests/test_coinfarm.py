@@ -395,7 +395,7 @@ class CoinfarmControllerLogicTest(unittest.TestCase):
         cases = [
             ([present_a, present_a, present_a], 3, 302118),
             ([present_a, present_a, present_b, present_b, present_b], 5, 305118),
-            ([present_a, absent, absent], 3, 302118),
+            ([present_a, absent, absent], 2, 302118),
             ([present_b, present_b, present_b], 3, 305118),
             ([absent, present_b, present_b, present_b], 4, 305118),
         ]
@@ -568,6 +568,218 @@ class CoinfarmControllerLogicTest(unittest.TestCase):
                 c._click_seed_and_confirm("radish", object(), (292, 819), 0.947, 1, 3)
         self.assertIn("coinfarm_seed_radish_mismatch", saved)
         self.assertGreaterEqual(clock["t"], 3.0, "真错卡要等满确认窗口后仍不达标才拒绝")
+
+    def test_imitater_final_correct_frame_is_accepted_after_transient_break(self):
+        """复现20261222 181929：最终帧已2/8且灰色复制体0.862≥0.82，连续计数被过渡帧清零误报。"""
+        c = self.controller()
+        saved, logs, taps = [], [], []
+        c._tap = lambda x, y, why="": taps.append((x, y, why))
+        c._save = lambda tag: saved.append(tag) or (tag + ".png")
+        c.log = lambda message, level="info", data=None: logs.append((level, message))
+        good = {"original_sunflower": 1.0, "imitater_sunflower": 0.862, "white_radish": 0.123}
+        bad = {"original_sunflower": 1.0, "imitater_sunflower": 0.72, "white_radish": 0.123}
+        # 交替通过/失败，最后第6次采样(t≈3.0s)真实画面已达标但连续计数只有1。
+        pattern = [True, False, True, False, False, True]
+        state = {"i": -1}
+        c.frame = lambda: object()
+        c.vision = types.SimpleNamespace(
+            deck_filled_count=lambda rgb: 2,
+            deck_scores=lambda rgb: good if pattern[state["i"]] else bad,
+        )
+        clock = {"t": 0.0}
+
+        def sleep_tick(seconds):
+            clock["t"] += 0.5  # 模拟含截图耗时的一次确认采样，6帧恰好到3.0s确认窗口末尾
+            state["i"] += 1
+
+        with mock.patch("pvz2.coinfarm.controller.time.monotonic", side_effect=lambda: clock["t"]), \
+                mock.patch("pvz2.coinfarm.controller.time.sleep", side_effect=sleep_tick):
+            got = c._click_seed_and_confirm("imitater", object(), (482, 716), 0.899, 10, 2)
+        self.assertIsNotNone(got)
+        self.assertEqual(len(taps), 1)
+        self.assertFalse([tag for tag in saved if "not_stable" in tag or "mismatch" in tag])
+        self.assertTrue(any("最终卡槽已达标" in msg and "不误报" in msg for _, msg in logs), logs)
+        self.assertTrue(any("稳定采样=1/2，累计达标帧=3" in msg for _, msg in logs), logs)
+
+    def test_chooser_ready_accepts_incomplete_old_deck_with_disabled_start_button(self):
+        """复现20261222 154006：旧卡组5/8时右下按钮是禁用暗色，不应被当作选卡界面未就绪。"""
+        c = self.controller()
+        frame = object()
+        c.frame = lambda: frame
+        c._wait_for = lambda predicate, timeout, desc, interval=0.38: frame
+        c.vision = types.SimpleNamespace(
+            has_chooser=lambda rgb: True,
+            match=lambda rgb, name: (1.0, (0, 0)),
+            deck_filled_count=lambda rgb: 5,
+            is_purple_button=lambda rgb, box, threshold: False,
+        )
+        clock = {"t": 0.0}
+        with mock.patch("pvz2.coinfarm.controller.time.monotonic", side_effect=lambda: clock["t"]), \
+                mock.patch("pvz2.coinfarm.controller.time.sleep", side_effect=lambda s: clock.__setitem__("t", clock["t"] + s)):
+            got = c._wait_chooser_ready(20.0, "选择你的植物界面")
+        self.assertIs(got, frame)
+        self.assertLess(clock["t"], 2.0, "旧卡组未满也应在短暂入场稳定窗后进入自动重选，而不是等7秒后报错")
+
+    def test_galaxy_green_dot_target_with_low_template_score_still_enters_kungfu(self):
+        """复现1221 074738：绿点索引3、画面明确居中功夫世界，中心模板动画低分不得误报。"""
+        c = self.controller()
+        taps, logs = [], []
+        c.frame = lambda: object()
+        c._tap = lambda x, y, why="": taps.append((x, y, why))
+        c.log = lambda message, level="info", data=None: logs.append((level, message))
+        c.vision = types.SimpleNamespace(
+            galaxy_index=lambda rgb: (3, 730.75),
+            galaxy_kungfu=lambda rgb: (0.59, None),
+        )
+        clock = {"t": 0.0}
+        with mock.patch("pvz2.coinfarm.controller.time.monotonic", side_effect=lambda: clock["t"]), \
+                mock.patch("pvz2.coinfarm.controller.time.sleep", side_effect=lambda s: clock.__setitem__("t", clock["t"] + s)):
+            c._navigate_galaxy_to_kungfu()
+        self.assertEqual([(x, y) for x, y, _ in taps], [tuple(c.ui["galaxy_kungfu"]), tuple(c.ui["world_enter"])])
+        self.assertTrue(any(level == "warning" and "索引3" in msg and "绿点" in msg for level, msg in logs), logs)
+        self.assertFalse(any("中心不是已标定" in msg or "不再是功夫世界" in msg for _, msg in logs))
+        self.assertGreaterEqual(clock["t"], c.cfg["galaxy_settle_timeout_seconds"], "先短暂等待动画恢复再降级到绿点主判据")
+
+    def test_partial_coin_counter_is_rejected_and_reread_to_complete_final_value(self):
+        """复现历史日志 6704/659,704 等滚动半截读数；必须忽略且短轮询到完整终值，不污染收益。"""
+        c = self.controller()
+        c.last_known_balance = 6_444_704
+        c._run_sweeps = lambda: (19, 3.5)
+        c.frame = lambda: object()
+        c._save = lambda tag: tag + ".png"
+        readings = [
+            CounterReading(True, 6704, "6704", "fp-partial-a"),
+            CounterReading(True, 64497, "64,497", "fp-partial-b"),
+            CounterReading(True, 6449704, "6,449,704", "fp-final"),
+            CounterReading(True, 6449704, "6,449,704", "fp-final"),
+            CounterReading(False, None, "", ""),
+            CounterReading(False, None, "", ""),
+        ]
+        it = iter(readings)
+        c.vision = types.SimpleNamespace(read_counter=lambda rgb: next(it))
+        with mock.patch("pvz2.coinfarm.controller.time.sleep", lambda _: None):
+            got = c._collect_until_stable(trigger_at=-1000.0, round_no=51)
+        self.assertEqual(got["final_value"], 6_449_704)
+        self.assertEqual(got["final_counter"], "6,449,704")
+        self.assertEqual(got["first_counter"], "6,449,704", "不完整过渡读数不能充当first")
+        self.assertEqual(len(got["cycles"]), 2, "第一周期读到完整终值，第二周期划完后计数条消失即收稳，不再扫第三周期")
+        self.assertEqual([x["stable"] for x in got["cycles"]], [0, 2])
+        self.assertEqual(got["final_value"] - c.last_known_balance, 5_000)
+        self.assertEqual([x["text"] for x in got["rejected_readings"]], ["6704", "64,497"])
+        self.assertTrue(all(x["value"] >= c.last_known_balance for x in got["cycles"] if x["accepted"]))
+
+    def test_coin_counter_above_yield_cap_is_not_accepted_as_final(self):
+        c = self.controller()
+        c.last_known_balance = 6_200_000
+        c._run_sweeps = lambda: (19, 3.5)
+        c.frame = lambda: object()
+        c._save = lambda tag: tag + ".png"
+        readings = [
+            CounterReading(True, 6_999_999, "6,999,999", "fp-digit-glitch"),
+            CounterReading(True, 650000, "650,000", "fp-missing-leading"),
+            CounterReading(True, 6205000, "6,205,000", "fp-good"),
+            CounterReading(True, 6205000, "6,205,000", "fp-good"),
+            CounterReading(False, None, "", ""),
+            CounterReading(False, None, "", ""),
+        ]
+        it = iter(readings)
+        c.vision = types.SimpleNamespace(read_counter=lambda rgb: next(it))
+        with mock.patch("pvz2.coinfarm.controller.time.sleep", lambda _: None):
+            got = c._collect_until_stable(trigger_at=-1000.0, round_no=1)
+        self.assertEqual(got["final_value"], 6_205_000)
+        self.assertEqual(len(got["rejected_readings"]), 2)
+        self.assertEqual(len(got["cycles"]), 2, "完整终值确认后下一完整周期读数消失即可停")
+
+    def test_second_cycle_still_showing_same_value_requires_one_more_confirmation(self):
+        """只有划完第二周期后读数消失才直接收稳；仍显示同值时沿用原两样本确认。"""
+        c = self.controller()
+        c.last_known_balance = 1_000_000
+        c._run_sweeps = mock.Mock(return_value=(19, 3.5))
+        c.frame = lambda: object()
+        c._save = lambda tag: tag + ".png"
+        a = CounterReading(True, 1_005_000, "1,005,000", "fp-final")
+        it = iter([a, a, a, a])  # 周期1短确认两次；周期2仍同值；周期3仍同值才达2/2
+        c.vision = types.SimpleNamespace(read_counter=lambda rgb: next(it))
+        with mock.patch("pvz2.coinfarm.controller.time.sleep", lambda _: None):
+            got = c._collect_until_stable(trigger_at=-1000.0, round_no=12)
+        self.assertEqual(len(got["cycles"]), 3)
+        self.assertEqual([x["stable"] for x in got["cycles"]], [0, 1, 2])
+        self.assertEqual(got["final_value"], 1_005_000)
+        self.assertEqual(got["strokes"], 57)
+
+    def test_run_reads_fresh_map_baseline_before_rounds_and_checks_deck_only_once(self):
+        """新任务即使从选植物界面开始，也先安全回地图重读余额；200轮/多轮过程不再逐轮查卡组。"""
+        c = self.controller()
+        events, logs = [], []
+        c.log = lambda message, level="info", data=None: logs.append((level, message))
+        c.on_progress = lambda p, s: None
+        c.in_pause_menu = False
+        c.frame = lambda: object()
+        c.should_stop = lambda: False
+        c._save = lambda tag: tag + ".png"
+        c.vision = types.SimpleNamespace(
+            has_chooser=lambda rgb: True,
+            has_pause_menu=lambda rgb: c.in_pause_menu,
+            is_ready_banner=lambda rgb, threshold=0.94: (False, 0.0),
+            plant_occupancy=lambda *a, **k: {"occupied_count": 15, "occupied": list(range(15)), "pixel_counts": []},
+        )
+
+        def tap(x, y, why=""):
+            events.append("tap:" + why)
+            if "暂停" in why:
+                c.in_pause_menu = True
+
+        c._tap = tap
+        c._read_map_balance_checked = lambda **kw: (CounterReading(True, 6_200_000, "6,200,000", "fp-map"), object())
+
+        exits = []
+        def exit_to_map():
+            exits.append(c.last_known_balance)
+            c.in_pause_menu = False
+            return {"ok": True}
+
+        c._exit_to_map = exit_to_map
+        def ensure():
+            events.append("ensure_from_map")
+            c._refresh_run_baseline()
+            return (960, 640)
+
+        c.ensure_level18_on_map = ensure
+        c._enter_level = lambda center: (events.append("enter_level") or object())
+        c._ensure_seed_lineup = lambda rgb: (events.append("ensure_lineup") or rgb,
+                                             {"prepared": False, "reused_saved": True, "filled_count": 8})
+        verifies = []
+        c._verify_deck = lambda rgb: events.append("verify_deck") or verifies.append(rgb)
+        c._start_setup = lambda: events.append("start_setup")
+        c._burst_and_trigger = lambda round_no: (events.append("burst") or {"trigger_at": time.monotonic()})
+        values = iter([6_202_500, 6_205_000])
+        def collect(trigger_at, round_no, fail_fast_missed_trigger=False):
+            events.append(f"collect:{round_no}")
+            value = next(values)
+            return {"final_value": value, "final_counter": f"{value:,}", "cycles": [], "evidence": "", "rejected_readings": []}
+        c._collect_until_stable = collect
+        def pause():
+            c.in_pause_menu = True
+            events.append("pause")
+        c._pause = pause
+        c._restart_to_chooser = lambda: (events.append("restart_to_chooser") or object())
+        with mock.patch("pvz2.coinfarm.controller.time.sleep", lambda _: None):
+            got = c.run(rounds=2)
+        self.assertEqual(got["completed_rounds"], 2)
+        self.assertEqual(got["coin_balance_before"], 6_200_000)
+        self.assertEqual(got["coin_balance_after"], 6_205_000)
+        self.assertEqual(got["coins_gained"], 5_000)
+        self.assertEqual(got["baseline_source"], "main_world_map_live_ocr_at_run_start")
+        self.assertTrue(got["deck_checked_once_at_start"])
+        self.assertEqual(len(verifies), 1, "只有启动时校验一次卡组，重开/后续轮次/漏中重试都不再读卡槽")
+        self.assertEqual([r["coins_gained"] for r in got["rounds"]], [2_500, 2_500])
+        self.assertEqual(got["rounds"][0]["coin_balance_before"], 6_200_000)
+        self.assertEqual(exits[0], None, "从选植物界面开始时尚无本次余额；必须先回地图，不沿用历史账本")
+        self.assertLess(events.index("ensure_from_map"), events.index("start_setup"))
+        self.assertLess(events.index("ensure_from_map"), events.index("verify_deck"))
+        self.assertEqual(events.count("verify_deck"), 1)
+        self.assertTrue(any("本次起始金币余额" in msg and "6,200,000" in msg for _, msg in logs), logs)
+        self.assertTrue(any("仅检查这一次" in msg for _, msg in logs), logs)
 
 
 if __name__ == "__main__":

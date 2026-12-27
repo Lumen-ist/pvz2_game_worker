@@ -849,11 +849,6 @@ class AppService:
         if isinstance(rounds, bool) or not isinstance(rounds, int) or rounds < 0 or rounds > int(cfg.get("rounds_max", 30)):
             raise StepError(f"rounds 必须是 0（连续直到手动停）或 1..{cfg.get('rounds_max', 30)}")
         tid = task["id"]
-        prev_balance = None
-        for row in self.store.list_coinfarm_runs(limit=20):
-            if row.get("coin_balance_after") is not None:
-                prev_balance = int(row["coin_balance_after"])
-                break
         self.store.start_coinfarm_run(tid, rounds)
         started_at = now_iso()
         ctx = self._make_ctx(rt)
@@ -876,7 +871,6 @@ class AppService:
                 ctx, self.config, log=rt.log,
                 should_stop=lambda: self.store.is_cancel_requested(tid),
                 on_progress=lambda p, s: rt.progress(p, s),
-                starting_balance=prev_balance,
             )
             result = controller.run(rounds=rounds)
             interrupted_by_planner = self.store.is_preempt_requested(tid)
