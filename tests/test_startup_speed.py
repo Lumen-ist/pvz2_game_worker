@@ -230,6 +230,21 @@ class OpenGameFastLoopTest(unittest.TestCase):
         # 原版两条固定 sleep(2+4)，再加 18 秒安静窗；新路径同场景应明显低于旧总时长。
         self.assertLess(FakeClock.now - 100.0, 8 + 6)
 
+    def test_taptap_login_mode_taps_taptap_button(self):
+        ctx = FakeOpenCtx()
+        ctx.cfg["game"] = {"login_mode": "taptap"}
+        FakeClock.now = 100.0
+        seq = ["login", "login", "title", "title"]
+
+        def fake_classify(matcher, gray, threshold, rgb=None, evidence=None):
+            return (seq.pop(0) if seq else "home"), 0.99
+
+        with mock.patch("pvz2.modules.open_game.time", FakeClock), \
+                mock.patch("pvz2.modules.open_game.classify", side_effect=fake_classify):
+            ok = OpenGame(ctx)._reach_home()
+        self.assertTrue(ok)
+        self.assertEqual(ctx.taps, ["login_taptap", "start_game"])
+
     def test_popup_reuses_classified_control_and_short_settle(self):
         ctx = FakeOpenCtx()
         ctx.check_resolution = lambda gray: None

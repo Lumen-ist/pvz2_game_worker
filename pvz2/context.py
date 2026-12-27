@@ -13,6 +13,7 @@ import time
 
 from .adb import Adb, AdbError
 from .errors import StepError
+from .mumu_discovery import resolve_mumu_paths
 from .vision import Matcher, png_bytes_to_rgb, raw_screencap_to_rgb, rgb_to_gray
 from .winconsole import hidden_creationflags
 
@@ -24,6 +25,8 @@ class Context:
         self.cfg = cfg
         self.log = log
         self.dry_run = dry_run
+        # 发布版 config.json 使用 auto；这里只在本机运行时找到实际路径并写回内存。
+        resolve_mumu_paths(cfg)
         self.adb = Adb(cfg["adb"]["path"], cfg["adb"]["serial"])
         self.matcher = Matcher(
             os.path.join(ROOT, "assets", "templates"), cfg["templates"]

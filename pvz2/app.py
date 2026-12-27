@@ -20,7 +20,9 @@ from .framework.registry import ActionSpec, FeatureRegistry, FeatureSpec
 from .framework.runtime import TaskCancelled, TaskRuntime, TaskWorker
 from .framework.store import Store, now_iso
 from .log_retention import clean_logs, normalized_policy, report_summary
+from .mumu_discovery import resolve_mumu_paths
 from .power_keepawake import SleepGuard
+from .version import __version__
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -31,6 +33,7 @@ class AppService:
         self.logger = logger
         with open(os.path.join(ROOT, "config.json"), encoding="utf-8-sig") as f:
             self.config = json.load(f)
+        self.mumu_paths = resolve_mumu_paths(self.config)
         self.registry = FeatureRegistry()
         self._register_features()
         self.worker = TaskWorker(self.store, self._dispatch, logger=logger)
@@ -1168,6 +1171,12 @@ class AppService:
         }
         return {
             "ok": True,
+            "version": __version__,
+            "environment": {
+                "mumu_found": bool(self.mumu_paths),
+                "mumu_manager": (self.mumu_paths or {}).get("manager", ""),
+                "login_mode": self.config.get("game", {}).get("login_mode", "official"),
+            },
             "generated_at": now_iso(),
             "features": [s.as_dict() for s in self.registry.specs()],
             "adventure": {

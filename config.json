@@ -1,10 +1,10 @@
 {
   "adb": {
-    "path": "D:\\Games\\mumu模拟器\\MuMuPlayer\\nx_main\\adb.exe",
+    "path": "auto",
     "serial": "127.0.0.1:16384"
   },
   "mumu": {
-    "manager": "D:\\Games\\mumu模拟器\\MuMuPlayer\\nx_main\\MuMuManager.exe",
+    "manager": "auto",
     "index": 0,
     "adb_port": 16384,
     "manager_timeout_seconds": 7,
@@ -14,7 +14,8 @@
   },
   "game": {
     "package": "com.popcap.pvz2cthdbk",
-    "activity": "com.talkweb.twOfflineSdk.activity.PermisionActivity"
+    "activity": "com.talkweb.twOfflineSdk.activity.PermisionActivity",
+    "login_mode": "taptap"
   },
   "screen": {
     "width": 1920,
@@ -61,6 +62,7 @@
   },
   "coords": {
     "login_official": [843, 901],
+    "login_taptap": [1114, 907],
     "start_game": [963, 862],
     "popup_close": [1628, 91],
     "adcard_checkbox": [1688, 966],
@@ -171,6 +173,7 @@
     "popup_x":        {"file": "popup_x.png",        "roi": [1540, 30, 1710, 160]},
     "adcard_title":   {"file": "adcard_title.png",   "roi": [760, 20, 1140, 110]},
     "login_btn":      {"file": "login_btn.png",      "roi": [650, 840, 1030, 960]},
+    "login_taptap":   {"file": "login_taptap.png",   "roi": [940, 850, 1280, 960]},
     "start_btn":      {"file": "start_btn.png",      "roi": [770, 800, 1150, 930]},
     "home_signin":    {"file": "home_signin.png",    "roi": [220, 80, 400, 240]},
     "chk_off":        {"file": "chk_off.png",        "roi": [1600, 900, 1760, 1040]},

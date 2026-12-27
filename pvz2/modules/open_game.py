@@ -214,7 +214,11 @@ class OpenGame(Module):
                 if last_tap_state == "login" and now - last_tap_at < action_retry:
                     time.sleep(poll)
                     continue
-                ctx.tap_key("login_official", "【官方登录】")
+                login_mode = str(ctx.cfg.get("game", {}).get("login_mode", "official")).lower()
+                if login_mode == "taptap":
+                    ctx.tap_key("login_taptap", "【TapTap 登录】")
+                else:
+                    ctx.tap_key("login_official", "【官方登录】")
                 last_tap_state = "login"
                 last_tap_at = time.monotonic()
                 # 轻量冷却只防连点；随后每 poll 秒重看，不再固定睡 6 秒。

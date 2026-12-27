@@ -1,0 +1,63 @@
+"""花园事务台环境诊断：发布包首次运行、提 issue 前先执行本脚本。"""
+
+from __future__ import annotations
+
+import importlib
+import json
+import os
+import platform
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from pvz2.mumu_discovery import resolve_mumu_paths
+from pvz2.version import __version__
+
+
+def main() -> int:
+    ok = True
+    print(f"花园事务台 v{__version__} · 环境诊断")
+    print(f"Python {platform.python_version()} · {platform.system()} {platform.release()}")
+    if sys.version_info < (3, 12):
+        print("  ✗ 需要 Python 3.12 或更高版本")
+        ok = False
+    else:
+        print("  ✓ Python 版本满足要求")
+    print("依赖：")
+    for module, label in (("numpy", "NumPy"), ("cv2", "OpenCV"), ("PIL", "Pillow")):
+        try:
+            m = importlib.import_module(module)
+            print(f"  ✓ {label} {getattr(m, '__version__', '')}")
+        except Exception as exc:
+            print(f"  ✗ {label} 未安装或无法导入：{exc}")
+            ok = False
+    cfg = json.loads((ROOT / "config.json").read_text(encoding="utf-8-sig"))
+    resolved = resolve_mumu_paths(cfg)
+    print("MuMu：")
+    if resolved:
+        for key, label in (("manager", "MuMuManager.exe"), ("adb", "adb.exe"), ("main_exe", "MuMuNxMain.exe")):
+            value = resolved.get(key, "")
+            print(f"  {'✓' if value and os.path.isfile(value) else '·'} {label}: {value or '未找到（通常不影响核心功能）'}")
+    else:
+        ok = False
+        print("  ✗ 未自动找到 MuMuManager.exe")
+        print("    1) 确认安装的是 MuMu 模拟器 12（不是旧版 MuMu 6）")
+        print("    2) 可设置环境变量 MUMU_HOME=MuMuPlayer 安装目录，例如 ...\\MuMuPlayer")
+        print("    3) 或编辑 config.json 的 mumu.manager / adb.path 为实际绝对路径")
+    game = cfg.get("game", {})
+    print("游戏与登录：")
+    print(f"  · 包名：{game.get('package', '—')}")
+    print(f"  · 启动登录方式：{game.get('login_mode', 'official')}")
+    print(f"  · 画面基准：{cfg.get('screen', {}).get('width')}×{cfg.get('screen', {}).get('height')}")
+    if game.get("login_mode") == "taptap" and not cfg.get("coords", {}).get("login_taptap"):
+        print("  ✗ login_mode=taptap 但缺少 coords.login_taptap")
+        ok = False
+    print("结论：" + ("环境检查通过，可启动控制台。" if ok else "存在未通过项，请按上面提示处理。"))
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -45,11 +45,18 @@ def classify(matcher, gray, threshold: float, rgb=None, evidence: dict | None = 
     if bind_score >= threshold:
         return "bind_device", bind_score
 
-    # 3) 页面型状态
-    for state, tpl in (("login", "login_btn"), ("title", "start_btn")):
-        score, _ = matcher.match(gray, tpl)
-        if score >= threshold:
-            return state, score
+    # 3) 页面型状态。登录页可能同时有官方登录/TapTap 登录，也可能只剩其中一个。
+    login_scores = []
+    for tpl in ("login_btn", "login_taptap"):
+        try:
+            login_scores.append(matcher.match(gray, tpl)[0])
+        except Exception:
+            continue
+    if login_scores and max(login_scores) >= threshold:
+        return "login", max(login_scores)
+    score, _ = matcher.match(gray, "start_btn")
+    if score >= threshold:
+        return "title", score
 
     # 4) 功能面板：必须在 home 之前判，否则小弹窗会被误认为主界面
     for anchor in PANEL_ANCHORS:

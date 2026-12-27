@@ -40,6 +40,7 @@ secrets.*
 *.pem
 *.key
 credentials*.json
+config.local.json
 
 # 原始录屏/研究截图：仓库只保留 docs 中展示用图和 refs 里测试明确需要的夹具。
 # 未跟踪文件仍保留在你的本机，不会删除；发布时只 git add -f 白名单夹具。

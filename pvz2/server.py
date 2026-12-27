@@ -16,9 +16,10 @@ import sys
 import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import unquote, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 from .app import AppService, ROOT
+from .version import __version__
 
 WEB_ROOT = Path(ROOT) / "web"
 ASSET_ROOT = Path(ROOT) / "assets"
@@ -111,19 +112,72 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         try:
-            path = urlparse(self.path).path
+            parsed = urlparse(self.path)
+            path = parsed.path
+            query = parse_qs(parsed.query)
             if path == "/api/health":
-                self._json(200, {"ok": True, "time": self.service.overview()["generated_at"], "service": "pvz2-local-console"})
+                self._json(200, {
+                    "ok": True, "version": __version__, "time": self.service.overview()["generated_at"],
+                    "service": "pvz2-local-console", "mumu_found": bool(self.service.mumu_paths),
+                })
             elif path == "/api/overview":
                 self._json(200, self.service.overview())
             elif path == "/api/catalog":
                 self._json(200, {"ok": True, "catalog": self.service.store.catalog})
             elif path == "/api/adventure-plan-templates":
                 self._json(200, {"ok": True, "templates": self.service.store.list_adventure_plan_templates()})
+            elif path == "/api/tasks":
+                def q_int(name, default=None):
+                    raw = (query.get(name) or [None])[0]
+                    if raw in (None, ""):
+                        return default
+                    try:
+                        return int(raw)
+                    except ValueError:
+                        raise ApiError(400, f"{name} 必须是整数")
+                limit = q_int("limit", 100)
+                offset = q_int("offset", 0)
+                if not 1 <= limit <= 500:
+                    raise ApiError(400, "limit 必须在 1..500 之间")
+                if offset < 0:
+                    raise ApiError(400, "offset 不能小于 0")
+                feature = (query.get("feature") or [None])[0] or None
+                tasks = self.service.store.list_task_summaries(limit=limit, offset=offset, feature=feature)
+                self._json(200, {
+                    "ok": True, "tasks": tasks, "total": self.service.store.count_tasks(feature),
+                    "limit": limit, "offset": offset,
+                })
             elif m := re.fullmatch(r"/api/tasks/([a-f0-9]+)", path):
-                task = self.service.store.get_task(m.group(1), with_events=True)
+                def q_int(name, default=None):
+                    raw = (query.get(name) or [None])[0]
+                    if raw in (None, ""):
+                        return default
+                    try:
+                        return int(raw)
+                    except ValueError:
+                        raise ApiError(400, f"{name} 必须是整数")
+                limit = q_int("limit", None)
+                before_id = q_int("before_id", None)
+                after_id = q_int("after_id", None)
+                if before_id is not None and after_id is not None:
+                    raise ApiError(400, "before_id 与 after_id 不能同时使用")
+                if limit is not None and not 1 <= limit <= 5000:
+                    raise ApiError(400, "limit 必须在 1..5000 之间")
+                task = self.service.store.get_task(
+                    m.group(1), with_events=True, events_limit=limit,
+                    before_event_id=before_id, after_event_id=after_id,
+                )
                 if task is None:
                     raise ApiError(404, "任务不存在")
+                matched_total = self.service.store.count_events(task["id"], before_id=before_id, after_id=after_id)
+                task["event_page"] = {
+                    "total": task["event_count"],
+                    "matched": matched_total,
+                    "returned": len(task["events"]),
+                    "has_more": len(task["events"]) < matched_total,
+                    "before_id": before_id,
+                    "after_id": after_id,
+                }
                 self._json(200, {"ok": True, "task": task})
             elif path.startswith("/api/"):
                 raise ApiError(404, "接口不存在")

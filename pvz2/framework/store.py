@@ -634,14 +634,18 @@ class Store:
         d["priority"] = int(d.get("priority") or 0)
         return d
 
-    def get_task(self, task_id: str, with_events: bool = False) -> dict | None:
+    def get_task(self, task_id: str, with_events: bool = False, events_limit: int | None = None,
+                 before_event_id: int | None = None, after_event_id: int | None = None) -> dict | None:
         with self._conn() as c:
             row = c.execute("SELECT * FROM tasks WHERE id=?", (task_id,)).fetchone()
             if row is None:
                 return None
             task = self._task_row(row)
             if with_events:
-                task["events"] = self.list_events(task_id)
+                task["events"] = self.list_events(
+                    task_id, limit=events_limit, before_id=before_event_id, after_id=after_event_id,
+                )
+                task["event_count"] = self.count_events(task_id)
         return task
 
     def list_tasks(self, limit: int = 20) -> list[dict]:
@@ -649,12 +653,66 @@ class Store:
             rows = c.execute("SELECT * FROM tasks ORDER BY created_at DESC,rowid DESC LIMIT ?", (int(limit),)).fetchall()
         return [self._task_row(r) for r in rows]
 
-    def list_events(self, task_id: str, limit: int = 300) -> list[dict]:
+    def list_task_summaries(self, limit: int = 100, offset: int = 0, feature: str | None = None) -> list[dict]:
+        """轻量任务目录：不携带庞大的 payload/result，可供执行流水列表使用。"""
+        where, params = "", []
+        if feature:
+            where, params = "WHERE t.feature=?", [feature]
+        params.extend([int(limit), int(offset)])
         with self._conn() as c:
             rows = c.execute(
-                "SELECT id,ts,level,message,data FROM task_events WHERE task_id=? ORDER BY id LIMIT ?",
-                (task_id, int(limit)),
+                f"""SELECT t.id,t.feature,t.action,t.status,t.progress,t.current_step,
+                           t.created_at,t.started_at,t.finished_at,t.error,t.cancel_requested,
+                           (SELECT COUNT(*) FROM task_events e WHERE e.task_id=t.id) AS event_count
+                    FROM tasks t {where}
+                    ORDER BY t.created_at DESC,t.rowid DESC LIMIT ? OFFSET ?""",
+                params,
             ).fetchall()
+        out = []
+        for r in rows:
+            d = dict(r)
+            d["cancel_requested"] = bool(d.get("cancel_requested"))
+            out.append(d)
+        return out
+
+    def count_tasks(self, feature: str | None = None) -> int:
+        with self._conn() as c:
+            if feature:
+                row = c.execute("SELECT COUNT(*) FROM tasks WHERE feature=?", (feature,)).fetchone()
+            else:
+                row = c.execute("SELECT COUNT(*) FROM tasks").fetchone()
+        return int(row[0])
+
+    def list_events(self, task_id: str, limit: int | None = None,
+                    before_id: int | None = None, after_id: int | None = None) -> list[dict]:
+        """按时间正序读取任务事件。
+
+        不传 limit 时返回全部事件；before_id 用于向前翻页，after_id 用于实时增量读取。
+        两个游标均为任务事件的整数主键（task_events.id）。
+        """
+        where, params = "task_id=?", [task_id]
+        order, lim = "id ASC", None
+        if before_id is not None:
+            where += " AND id<?"
+            params.append(int(before_id))
+            order, lim = "id DESC", limit
+        elif after_id is not None:
+            where += " AND id>?"
+            params.append(int(after_id))
+            lim = limit
+        elif limit is not None:
+            lim = int(limit)
+        sql_limit = ""
+        if lim is not None:
+            sql_limit = " LIMIT ?"
+            params.append(int(lim))
+        with self._conn() as c:
+            rows = c.execute(
+                f"SELECT id,ts,level,message,data FROM task_events WHERE {where} ORDER BY {order}{sql_limit}",
+                params,
+            ).fetchall()
+        if order == "id DESC":
+            rows = list(reversed(rows))
         out = []
         for r in rows:
             d = dict(r)
@@ -664,6 +722,35 @@ class Store:
                 d["data"] = {}
             out.append(d)
         return out
+
+    def list_recent_events(self, task_id: str, limit: int = 300) -> list[dict]:
+        """只取最后 N 条事件并按时间正序返回，保证长任务的实时监控仍在最新进度。"""
+        with self._conn() as c:
+            rows = c.execute(
+                "SELECT id,ts,level,message,data FROM task_events WHERE task_id=? ORDER BY id DESC LIMIT ?",
+                (task_id, int(limit)),
+            ).fetchall()
+        out = []
+        for r in reversed(rows):
+            d = dict(r)
+            try:
+                d["data"] = json.loads(d["data"])
+            except Exception:
+                d["data"] = {}
+            out.append(d)
+        return out
+
+    def count_events(self, task_id: str, before_id: int | None = None, after_id: int | None = None) -> int:
+        where, params = "task_id=?", [task_id]
+        if before_id is not None:
+            where += " AND id<?"
+            params.append(int(before_id))
+        if after_id is not None:
+            where += " AND id>?"
+            params.append(int(after_id))
+        with self._conn() as c:
+            row = c.execute(f"SELECT COUNT(*) FROM task_events WHERE {where}", params).fetchone()
+        return int(row[0])
 
     def add_event(self, task_id: str, message: str, level: str = "info", data: dict | None = None):
         with self._conn() as c:
@@ -1085,5 +1172,10 @@ class Store:
         if row is None:
             return None
         t = self._task_row(row)
-        t["events"] = self.list_events(t["id"])
+        # 概览用于实时监控，必须返回“最近”窗口而不是最早的 300 条。
+        # 否则长任务循环到 20 多轮后，右侧流水会永远停在旧进度。
+        t["event_count"] = self.count_events(t["id"])
+        t["events"] = self.list_recent_events(t["id"], limit=300)
+        t["events_limited"] = t["event_count"] > len(t["events"])
+        t["events_showing"] = len(t["events"])
         return t

@@ -3,9 +3,10 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="color-scheme" content="dark">
+  <meta name="color-scheme" content="light">
   <title>花园事务台 · 植物大战僵尸2 本地控制台</title>
   <link rel="stylesheet" href="/web/styles.css">
+  <link rel="stylesheet" href="/web/theme.css">
 </head>
 <body>
   <svg xmlns="http://www.w3.org/2000/svg" class="svg-sprite" aria-hidden="true">
@@ -37,58 +38,85 @@
     <symbol id="i-swipe" viewBox="0 0 24 24"><path d="M4 12h16M7 9l-3 3 3 3M17 9l3 3-3 3"/><path d="M9 5.5a3 3 0 0 1 6 0v5"/></symbol>
     <symbol id="i-repeat" viewBox="0 0 24 24"><path d="m17 2 4 4-4 4"/><path d="M3 11V9a3 3 0 0 1 3-3h15"/><path d="m7 22-4-4 4-4"/><path d="M21 13v2a3 3 0 0 1-3 3H3"/></symbol>
     <symbol id="i-seed" viewBox="0 0 24 24"><path d="M12 22V8"/><path d="M12 12c-5 0-8-3-8-8 5 0 8 3 8 8z"/><path d="M12 8c0-4 3-6 8-6 0 4-3 6-8 6z"/><circle cx="12" cy="12" r="1"/></symbol>
+    <symbol id="i-sunflower" viewBox="0 0 64 64">
+      <path d="M30 41c-1 7-2 12-3 18" fill="none" stroke="#4d9d3e" stroke-width="4" stroke-linecap="round"/>
+      <path d="M28 53c-8-1-14-5-18-12 9-1 16 3 18 12z" fill="#67b947" stroke="#397f32" stroke-width="1.4" stroke-linejoin="round"/>
+      <path d="M29 49c8-2 14-7 17-14-9 0-15 5-17 14z" fill="#7acb52" stroke="#397f32" stroke-width="1.4" stroke-linejoin="round"/>
+      <g fill="#ffd44c" stroke="#d99221" stroke-width="1.2">
+        <ellipse cx="32" cy="11" rx="6.2" ry="10.5"/>
+        <ellipse cx="32" cy="11" rx="6.2" ry="10.5" transform="rotate(30 32 27)"/>
+        <ellipse cx="32" cy="11" rx="6.2" ry="10.5" transform="rotate(60 32 27)"/>
+        <ellipse cx="32" cy="11" rx="6.2" ry="10.5" transform="rotate(90 32 27)"/>
+        <ellipse cx="32" cy="11" rx="6.2" ry="10.5" transform="rotate(120 32 27)"/>
+        <ellipse cx="32" cy="11" rx="6.2" ry="10.5" transform="rotate(150 32 27)"/>
+        <ellipse cx="32" cy="11" rx="6.2" ry="10.5" transform="rotate(180 32 27)"/>
+        <ellipse cx="32" cy="11" rx="6.2" ry="10.5" transform="rotate(210 32 27)"/>
+        <ellipse cx="32" cy="11" rx="6.2" ry="10.5" transform="rotate(240 32 27)"/>
+        <ellipse cx="32" cy="11" rx="6.2" ry="10.5" transform="rotate(270 32 27)"/>
+        <ellipse cx="32" cy="11" rx="6.2" ry="10.5" transform="rotate(300 32 27)"/>
+        <ellipse cx="32" cy="11" rx="6.2" ry="10.5" transform="rotate(330 32 27)"/>
+      </g>
+      <circle cx="32" cy="27" r="14.5" fill="#be762c" stroke="#8e501d" stroke-width="1.6"/>
+      <circle cx="26.5" cy="24.5" r="2.1" fill="#35240e"/>
+      <circle cx="37.5" cy="24.5" r="2.1" fill="#35240e"/>
+      <path d="M25.5 32c2.4 3.6 10.6 3.6 13 0" fill="none" stroke="#35240e" stroke-width="2" stroke-linecap="round"/>
+      <circle cx="22.7" cy="30.7" r="1.7" fill="#e99647" opacity=".9"/>
+      <circle cx="41.3" cy="30.7" r="1.7" fill="#e99647" opacity=".9"/>
+    </symbol>
   </svg>
-
-  <div class="ambient ambient-one"></div>
-  <div class="ambient ambient-two"></div>
-  <div class="noise"></div>
 
   <div class="app-shell">
     <aside class="sidebar">
       <a class="brand" href="#top" aria-label="花园事务台首页">
-        <span class="brand-mark"><svg class="icon"><use href="#i-leaf"/></svg></span>
-        <span class="brand-text"><strong>花园事务台</strong><small>PVZ2 · LOCAL OPS</small></span>
+        <span class="brand-mark"><svg viewBox="0 0 64 64" aria-hidden="true"><use href="#i-sunflower"/></svg></span>
+        <span class="brand-text"><strong>花园事务台</strong></span>
       </a>
 
-      <div class="side-section-label">工作台</div>
+      <div class="side-section-label">自动化</div>
       <nav class="side-nav" aria-label="功能导航">
         <button class="nav-item is-active" type="button" data-view="coinfarm" id="navCoinfarm">
           <span class="nav-icon nav-icon-gold"><svg class="icon"><use href="#i-coins"/></svg></span>
-          <span class="nav-copy"><strong>金币工坊</strong><small>功夫18 · 金币循环</small></span>
+          <span class="nav-copy"><strong>金币工坊</strong></span>
         </button>
         <button class="nav-item" type="button" data-view="adventure" id="navAdventure">
           <span class="nav-icon"><svg class="icon"><use href="#i-compass"/></svg></span>
-          <span class="nav-copy"><strong>植物探险</strong><small>Adventure board</small></span>
+          <span class="nav-copy"><strong>植物探险</strong></span>
           <span class="nav-pip"></span>
         </button>
         <button class="nav-item" type="button" data-view="signin" id="navSignin">
           <span class="nav-icon"><svg class="icon"><use href="#i-calendar"/></svg></span>
-          <span class="nav-copy"><strong>每日签到</strong><small>自适应月历 · 只领一次</small></span>
+          <span class="nav-copy"><strong>每日签到</strong></span>
         </button>
         <button class="nav-item" type="button" data-view="friend_like" id="navFriendLike">
           <span class="nav-icon"><svg class="icon"><use href="#i-heart"/></svg></span>
-          <span class="nav-copy"><strong>好友点赞</strong><small>日常 · 一键点赞</small></span>
+          <span class="nav-copy"><strong>好友点赞</strong></span>
           <span class="nav-pip"></span>
         </button>
-        <a class="nav-item" href="#activity" data-view-link="adventure">
+      </nav>
+      <div class="side-section-label side-run-label">运行</div>
+      <nav class="side-nav side-nav-secondary" aria-label="运行记录">
+        <button class="nav-item nav-activity" type="button" data-view="activity" id="navActivity">
           <span class="nav-icon"><svg class="icon"><use href="#i-list"/></svg></span>
-          <span class="nav-copy"><strong>执行流水</strong><small>Task monitor</small></span>
-          <span class="nav-pip"></span>
-        </a>
+          <span class="nav-copy"><strong>执行流水</strong></span>
+          <span class="nav-live" id="navActivityPulse" hidden></span>
+        </button>
       </nav>
 
       <div class="side-bottom">
         <div class="local-card">
-          <div class="local-top"><span class="pulse-dot" id="onlineDot"></span><strong id="onlineText">连接本地服务</strong></div>
-          <p>仅监听 <code>127.0.0.1</code><br>数据与截图只留在本机</p>
+          <div class="gardener-art"><svg viewBox="0 0 64 64" aria-hidden="true"><use href="#i-sunflower"/></svg></div>
+          <div class="local-copy">
+            <div class="local-top"><span class="pulse-dot" id="onlineDot"></span><strong id="onlineText">连接本地服务</strong></div>
+            <p>仅本机 · <code>127.0.0.1</code></p>
+          </div>
         </div>
-        <div class="side-version">LOCAL CONSOLE <span>v2.0</span></div>
+        <div class="side-version">GARDEN DESK <span>v3.1</span></div>
       </div>
     </aside>
 
     <main class="main" id="top">
       <header class="topbar">
-        <div class="crumbs"><span>工作台</span><i>/</i><b id="crumbCurrent">金币工坊</b></div>
+        <div class="crumbs"><span>花园事务台</span><i>/</i><b id="crumbCurrent">金币工坊</b></div>
         <div class="top-actions">
           <div class="sync-chip coin-chip" id="coinTopChip" title="最近一次从游戏内读到的金币余额">
             <svg class="icon"><use href="#i-coins"/></svg>
@@ -110,23 +138,7 @@
       <section class="cf-view" id="coinfarmView" aria-label="金币工坊">
         <div class="cf-hero">
           <div class="cf-hero-copy">
-            <div class="cf-eyebrow"><span>FEATURE 00</span><i></i> GOLD WORKSHOP · KUNG FU 18</div>
-            <h1>金币工坊<span class="cf-title-mark">.</span></h1>
-            <p class="cf-lede">从任意世界地图自动前往<strong>功夫世界第18天</strong>，空卡组也会自己整理<strong>原始向日葵 → 变身茄子 → 白萝卜</strong>并补齐8槽。解锁后约1秒在<strong>最左三列连续种下15株</strong>灰色复制体，立刻开战、划屏收币、读数稳定即暂停。</p>
-            <div class="cf-chips">
-              <span><svg class="icon"><use href="#i-compass"/></svg>18 个世界 · 环形最短定位</span>
-              <span><svg class="icon"><use href="#i-seed"/></svg><b>三列15株</b> · 18ms连种</span>
-              <span><svg class="icon"><use href="#i-coins"/></svg><b>4,500–5,000</b> 金币 / 轮</span>
-            </div>
-          </div>
-          <div class="cf-coin-stage" aria-hidden="true">
-            <div class="cf-glow"></div>
-            <div class="cf-orbit cf-orbit-a"></div>
-            <div class="cf-orbit cf-orbit-b"></div>
-            <div class="cf-big-coin"><svg class="icon"><use href="#i-coins"/></svg></div>
-            <span class="cf-spark cf-s1">✦</span><span class="cf-spark cf-s2">✦</span><span class="cf-spark cf-s3">·</span><span class="cf-spark cf-s4">✦</span>
-            <div class="cf-float-tag cf-tag-one"><strong>×15</strong><small>三列同步变身株</small></div>
-            <div class="cf-float-tag cf-tag-two"><svg class="icon"><use href="#i-coins"/></svg><span><strong>+4,500–5,000</strong><small>实测单轮金币 · 5,000封顶</small></span></div>
+            <h1>金币工坊</h1>
           </div>
         </div>
 
@@ -144,46 +156,45 @@
                 <div class="cf-plan-control">
                   <label class="cf-label">循环次数</label>
                   <div class="cf-rounds" id="cfRounds" role="group" aria-label="循环次数">
-                    <button class="cf-round" type="button" data-rounds="10">10 轮<small>定量</small></button>
-                    <button class="cf-round" type="button" data-rounds="20">20 轮<small>稳刷</small></button>
-                    <button class="cf-round" type="button" data-rounds="50">50 轮<small>长刷</small></button>
+                    <button class="cf-round" type="button" data-rounds="10">10 轮</button>
+                    <button class="cf-round" type="button" data-rounds="20">20 轮</button>
+                    <button class="cf-round" type="button" data-rounds="50">50 轮</button>
                     <label class="cf-round cf-round-custom" id="cfCustomRound" title="自定义轮数，范围1到500">
                       <span class="cf-custom-label">自定义</span>
                       <input id="cfCustomRounds" type="number" inputmode="numeric" min="1" max="500" step="1" placeholder="1–500" aria-label="自定义轮数，1到500">
                       <span class="cf-custom-unit">轮</span>
                     </label>
-                    <button class="cf-round is-active" type="button" data-rounds="0">连续刷<small>手动停</small></button>
+                    <button class="cf-round is-active" type="button" data-rounds="0">连续刷</button>
                   </div>
                   <label class="cf-shutdown-option" for="cfShutdownAfter">
                     <input id="cfShutdownAfter" type="checkbox">
-                    <span class="cf-shutdown-copy"><strong>刷完金币后关闭游戏和MuMu模拟器</strong><small>仅在正常完成所选轮数（或手动结束连续刷）后执行；任务失败、未跑满或被探险计划抢占时不会关闭设备。</small></span>
+                    <span class="cf-shutdown-copy"><strong>刷完金币后关闭游戏和MuMu模拟器</strong><small>仅正常结束后执行；失败、未跑满或被探险计划抢占时不会关闭设备。</small></span>
                   </label>
                   <div class="cf-actions">
-                    <button class="cf-start-btn" id="cfStart" type="button">
+                    <button class="cf-start-btn" id="cfStart" type="button" title="运行前请将游戏停在任意世界地图、功夫世界地图或选植物界面">
                       <span class="cf-start-icon"><svg class="icon"><use href="#i-play"/></svg></span>
-                      <span><strong id="cfStartLabel">开始刷金币</strong><small>自动定位 · 空卡组自动重选 · 安全回地图</small></span>
+                      <span><strong id="cfStartLabel">开始刷金币</strong></span>
                     </button>
                     <button class="cf-stop-btn" id="cfStop" type="button" hidden>
                       <svg class="icon"><use href="#i-stop"/></svg><span>完成本轮后安全停止</span>
                     </button>
                   </div>
-                  <p class="cf-precondition"><svg class="icon"><use href="#i-shield"/></svg><span>运行前只需让游戏停在<strong>任意世界地图</strong>、<strong>功夫世界地图</strong>或选植物界面；脚本会从星系最短路线定位功夫世界并找第18天。<strong>卡组为空或不是目标阵容时，会自动清空重选并补满8槽</strong>；之后每轮重开复用，不重复选卡。<strong>连续刷</strong>随时可安全停止。</span></p>
                 </div>
                 <div class="cf-metrics">
                   <article class="cf-metric cf-metric-gold">
                     <span class="cf-metric-label"><svg class="icon"><use href="#i-coins"/></svg>当前金币余额</span>
                     <strong id="cfBalance">—</strong>
-                    <small id="cfBalanceNote">等待实机读数</small>
+                    <small id="cfBalanceNote">暂无读数</small>
                   </article>
                   <article class="cf-metric">
                     <span class="cf-metric-label">最近一次收益</span>
                     <strong id="cfLastGain">—</strong>
-                    <small id="cfLastGainNote">完成一轮后更新</small>
+                    <small id="cfLastGainNote">暂无记录</small>
                   </article>
                   <article class="cf-metric">
                     <span class="cf-metric-label">已自动完成</span>
                     <strong id="cfTotalRounds">0 <em>轮</em></strong>
-                    <small id="cfLastRunNote">尚无运行记录</small>
+                    <small id="cfLastRunNote">暂无记录</small>
                   </article>
                 </div>
               </div>
@@ -195,12 +206,11 @@
                   <div class="panel-kicker"><span>RUN HISTORY</span></div>
                   <h2 id="cfHistoryTitle">最近运行</h2>
                 </div>
-                <span class="cf-flow-note">用时为本机实测 · 收益为游戏内真实读数</span>
               </div>
               <div class="cf-history-wrap">
                 <table class="cf-history-table">
                   <thead><tr><th>开始时间</th><th>状态</th><th>完成轮数</th><th>总用时</th><th>金币收益</th><th>结算余额</th></tr></thead>
-                  <tbody id="cfHistory"><tr><td colspan="6" class="cf-empty-row">还没有运行记录，选择轮数后开始第一轮金币之旅。</td></tr></tbody>
+                  <tbody id="cfHistory"><tr><td colspan="6" class="cf-empty-row">暂无运行记录</td></tr></tbody>
                 </table>
               </div>
             </section>
@@ -215,9 +225,13 @@
                 </div>
                 <span class="task-badge badge-idle" id="cfTaskBadge">待命中</span>
               </div>
-              <div id="cfTaskSummary" class="task-summary">等待任务。开始后，这里会实时滚动种植、强化掉落、金币读数与暂停重开日志。</div>
+              <div id="cfTaskSummary" class="task-summary">暂无运行记录</div>
               <div class="progress-track" id="cfProgressTrack"><div class="progress-fill" id="cfProgressBar"></div></div>
               <div class="progress-label"><span id="cfTaskStep">等待任务</span><span id="cfTaskPercent">0%</span></div>
+              <div class="cf-monitor-bar">
+                <span class="cf-event-count" id="cfEventCount">暂无日志</span>
+                <button class="cf-open-activity" id="cfOpenActivity" type="button"><svg class="icon"><use href="#i-list"/></svg>打开完整流水</button>
+              </div>
               <div class="event-log cf-event-log" id="cfEventLog"></div>
               <button class="btn btn-danger-ghost btn-wide" id="cfCancel" type="button" hidden>完成本轮后安全停止</button>
             </section>
@@ -226,16 +240,81 @@
         </div>
       </section>
 
-      <section class="hero" data-adventure-only hidden>
-        <div class="hero-copy">
-          <div class="eyebrow"><span>FEATURE 01</span><i></i> ADVENTURE BOARD</div>
-          <h1>植物探险<span class="title-mark">.</span></h1>
-          <p>九个页签、十八个世界，每片拼图都在这里。看清状态，选你想要的，剩下的交给自动化。</p>
-          <div class="hero-chips">
-            <span><svg class="icon"><use href="#i-grid"/></svg><b id="heroTabs">9</b> 个世界页签</span>
-            <span><svg class="icon"><use href="#i-sprout"/></svg><b id="heroWorlds">18</b> 个世界</span>
-            <span><svg class="icon"><use href="#i-list"/></svg><b id="heroTotal">40</b> 个探险位置</span>
+      <section class="activity-view" id="activityView" hidden aria-label="执行流水">
+        <header class="view-head activity-view-head">
+          <div class="view-head-copy">
+            <h1>执行流水</h1>
           </div>
+          <div class="activity-summary" aria-label="流水概览">
+            <div><span>任务记录</span><strong id="activityTotalTasks">—</strong></div>
+            <i></i>
+            <div><span>进行中</span><strong id="activityRunningTasks">0</strong></div>
+          </div>
+        </header>
+        <div class="activity-shell">
+          <aside class="task-browser" aria-label="任务记录列表">
+            <div class="task-browser-head">
+              <div><h2>任务记录</h2><span id="activityTaskListCount">正在读取…</span></div>
+              <button class="icon-btn" id="activityReload" type="button" title="刷新任务列表" aria-label="刷新任务列表"><svg class="icon"><use href="#i-refresh"/></svg></button>
+            </div>
+            <div class="task-filter-chips" id="activityFeatureFilters" role="tablist" aria-label="按功能筛选任务">
+              <button class="task-filter-chip is-active" type="button" data-activity-feature="all">全部 <b id="activityCountAll">—</b></button>
+              <button class="task-filter-chip" type="button" data-activity-feature="coinfarm">金币 <b id="activityCountCoinfarm">—</b></button>
+              <button class="task-filter-chip" type="button" data-activity-feature="adventure">探险 <b id="activityCountAdventure">—</b></button>
+              <button class="task-filter-chip" type="button" data-activity-feature="signin">签到 <b id="activityCountSignin">—</b></button>
+              <button class="task-filter-chip" type="button" data-activity-feature="friend_like">点赞 <b id="activityCountFriend">—</b></button>
+              <button class="task-filter-chip" type="button" data-activity-feature="game">设备 <b id="activityCountGame">—</b></button>
+            </div>
+            <div class="task-list" id="activityTaskList" role="listbox" aria-label="任务列表">
+              <div class="task-list-loading">正在读取任务记录…</div>
+            </div>
+          </aside>
+
+          <section class="task-detail" id="activityTaskDetail" aria-live="polite" aria-label="任务详情">
+            <div class="activity-empty" id="activityEmpty">
+              <span class="activity-empty-art"><svg class="icon"><use href="#i-list"/></svg></span>
+              <h2>选择一条任务查看流水</h2>
+              <p>选择左侧任务查看事件记录。</p>
+            </div>
+            <div class="task-detail-body" id="activityDetailBody" hidden>
+              <header class="task-detail-head">
+                <div class="task-detail-title">
+                  <div class="task-detail-kicker" id="activityTaskKicker">任务记录</div>
+                  <h2 id="activityTaskTitle">—</h2>
+                  <div class="task-detail-id">任务编号 <code id="activityTaskId">—</code></div>
+                </div>
+                <div class="task-detail-actions">
+                  <button class="btn btn-danger-ghost btn-sm" id="activityCancelTask" type="button" hidden>停止任务</button>
+                  <span class="task-badge badge-idle" id="activityTaskBadge">待读取</span>
+                </div>
+              </header>
+              <div class="task-error" id="activityTaskError" hidden></div>
+              <div class="task-stat-grid" id="activityTaskStats"></div>
+              <div class="activity-log-panel">
+                <div class="activity-log-head">
+                  <div class="activity-log-title"><strong>事件记录</strong><span id="activityLogCount">共 0 条</span></div>
+                  <div class="activity-log-tools">
+                    <label class="activity-log-search" for="activityLogSearch">
+                      <svg class="icon"><use href="#i-search"/></svg>
+                      <input id="activityLogSearch" type="search" autocomplete="off" placeholder="筛选日志，如：第 300 轮">
+                    </label>
+                    <label class="activity-log-problem" for="activityOnlyProblems"><input id="activityOnlyProblems" type="checkbox">仅看异常</label>
+                    <button class="btn btn-ghost btn-sm" id="activityFollowLatest" type="button" hidden>跟随最新</button>
+                    <button class="btn btn-ghost btn-sm" id="activityCopyLog" type="button">复制日志</button>
+                  </div>
+                </div>
+                <div class="activity-log" id="activityLog"></div>
+                <div class="activity-log-empty" id="activityLogEmpty" hidden>没有匹配的事件。</div>
+              </div>
+            </div>
+          </section>
+        </div>
+      </section>
+
+      <section class="adventure-view" id="adventureView" data-adventure-only hidden aria-label="植物探险">
+      <div class="hero">
+        <div class="hero-copy">
+          <h1>植物探险</h1>
         </div>
         <div class="squad-card">
           <div class="squad-orb"><svg class="icon"><use href="#i-sprout"/></svg></div>
@@ -244,13 +323,16 @@
             <div class="squad-number"><strong id="squadIdle">4</strong><span>/ <b id="squadTotal">4</b></span></div>
             <div class="squad-dots" id="squadDots" aria-hidden="true"></div>
           </div>
-          <div class="squad-caption">每个空闲小队<br>可开始一项探险</div>
         </div>
-      </section>
+      </div>
+      <div class="adventure-tabs" role="tablist" aria-label="植物探险工作区">
+        <button class="adventure-tab is-active" id="advTabBoard" type="button" role="tab" aria-selected="true" aria-controls="advBoard"><svg class="icon"><use href="#i-grid"/></svg>植物图鉴</button>
+        <button class="adventure-tab" id="advTabPlanner" type="button" role="tab" aria-selected="false" aria-controls="adventurePlanner"><svg class="icon"><use href="#i-calendar"/></svg>自动规划</button>
+      </div>
 
-      <section class="stats" id="stats" aria-label="状态概览" data-adventure-only hidden></section>
+      <section class="stats" id="stats" aria-label="状态概览" data-adv-board></section>
 
-      <section class="claim-strip glass" id="rewardClaim" aria-labelledby="claimTitle" data-adventure-only hidden>
+      <section class="claim-strip glass" id="rewardClaim" aria-labelledby="claimTitle" data-adv-board>
         <div class="claim-orb"><svg class="icon"><use href="#i-gift"/></svg></div>
         <div class="claim-main">
           <div class="claim-title-row">
@@ -260,30 +342,28 @@
             </div>
             <span class="claim-badge" id="claimBadge">正在计算…</span>
           </div>
-          <p class="claim-hint" id="claimHint">读取本地探险开始时间、时长与历史队伍，预测哪些奖励已经可以领取。</p>
           <div class="claim-candidates" id="claimCandidates"></div>
         </div>
         <div class="claim-action">
-          <button class="claim-btn" id="btnClaim" type="button">
+          <button class="claim-btn" id="btnClaim" type="button" title="直接领取已完成奖励，不看广告">
             <span class="claim-btn-icon"><svg class="icon"><use href="#i-gift"/></svg></span>
-            <span><strong id="btnClaimText">一键领取已完成</strong><small id="btnClaimNote">按时间预测快速定位 · 直接完成 · 不看广告</small></span>
+            <span><strong id="btnClaimText">一键领取已完成</strong></span>
           </button>
         </div>
       </section>
 
-      <section class="planner-panel glass" id="adventurePlanner" data-adventure-only hidden aria-labelledby="plannerTitle">
+      <section class="planner-panel glass" id="adventurePlanner" data-adv-planner hidden aria-labelledby="plannerTitle">
         <div class="planner-head">
           <div class="planner-heading">
             <span class="planner-orb"><svg class="icon"><use href="#i-calendar"/></svg></span>
-            <div><div class="panel-kicker"><span>EXPEDITION PLANNER</span></div><h2 id="plannerTitle">探险自动规划</h2>
-              <p>按优先级和空闲小队动态派发；同一植物同时只能1条。到点自动开机领取并续排，布置完关闭MuMu。暂停只停止派新任务，已出发的不会撤回。</p></div>
+            <div><h2 id="plannerTitle">自动规划</h2></div>
           </div>
           <span class="planner-status" id="plannerStatus">无计划</span>
         </div>
         <div class="planner-modebar" role="tablist" aria-label="规划模式">
-          <button type="button" class="planner-mode is-active" id="plannerModeToday" data-planner-mode="today" role="tab" aria-selected="true">今日计划<small>配置并执行今天</small></button>
+          <button type="button" class="planner-mode is-active" id="plannerModeToday" data-planner-mode="today" role="tab" aria-selected="true">今日计划</button>
           <button type="button" class="planner-mode" id="plannerModeTemplate" data-planner-mode="template" role="tab" aria-selected="false">每日模板<small id="plannerTemplateCount">0 套</small></button>
-          <span class="planner-mode-note" id="plannerModeNote">正在编辑：今日计划</span>
+          <span class="planner-mode-note" id="plannerModeNote">今日计划</span>
         </div>
         <div class="planner-template-pane" id="plannerTemplatePane" hidden>
           <div class="tpl-row">
@@ -296,13 +376,12 @@
             <button class="btn btn-danger-ghost" id="plannerTemplateDelete" type="button">删除模板</button>
           </div>
           <div class="tpl-editor-row">
-            <label class="tpl-name"><span>模板名称</span><input id="plannerTemplateName" type="text" maxlength="40" placeholder="例如：工作日优先 · 橙卡8小时" autocomplete="off"></label>
+            <label class="tpl-name"><span>模板名称</span><input id="plannerTemplateName" type="text" maxlength="40" placeholder="模板名称" autocomplete="off"></label>
             <span class="tpl-edit-state" id="plannerTemplateState">尚未保存</span>
             <button class="btn btn-primary" id="plannerTemplateSave" type="button">保存模板</button>
             <button class="btn btn-ghost" id="plannerTemplateSaveAs" type="button">另存为副本</button>
             <button class="btn btn-ghost" id="plannerTemplateDiscard" type="button">放弃修改</button>
           </div>
-          <p class="tpl-tip">模板只保存配置，不影响今日计划。套用当天按最新实屏余量裁剪：例如想要2次但今天只剩1次，会只排1次并明确报告；正在执行或待处理的今日计划不会被覆盖。</p>
         </div>
         <div class="planner-builder">
           <div class="planner-plant-field"><span>目标植物</span><button type="button" class="planner-plant-button" id="plannerItemButton" aria-haspopup="dialog" aria-controls="plannerPicker" title="打开分页植物选择器"><span id="plannerItemButtonText">正在读取植物…</span><svg class="icon"><use href="#i-chevron"/></svg></button></div>
@@ -317,14 +396,14 @@
           <label><input id="plannerPreempt" type="checkbox" checked>到期可暂停金币并续跑</label>
           <label><input id="plannerResume" type="checkbox" checked>续跑被抢占的金币</label>
           <label><input id="plannerAllowFallback" type="checkbox" checked>主目标不可派时使用补位</label>
-          <span class="planner-data" id="plannerDataNote">规划列表等待首次探险状态同步</span>
-          <span class="planner-power" id="plannerPower">待命不防睡眠</span>
+          <span class="planner-data" id="plannerDataNote">等待状态同步</span>
+          <span class="planner-power" id="plannerPower"></span>
         </div>
-        <div class="planner-next" id="plannerNext">添加目标并开始后，这里会显示下一次自动开机的预计时间。</div>
+        <div class="planner-next" id="plannerNext">暂无计划</div>
         <div class="planner-apply-notice" id="plannerApplyNotice" hidden></div>
         <div class="planner-list-wrap">
-          <div class="planner-subhead"><b>待命与执行队列</b><span>↑↓ 可编辑待出发项；已出发/已领取只读</span></div>
-          <div id="plannerSteps" class="planner-steps"><p class="planner-empty">还没有步骤。选择植物、次数和优先级后点“加入队列”。</p></div>
+          <div class="planner-subhead"><b>计划队列</b></div>
+          <div id="plannerSteps" class="planner-steps"><p class="planner-empty">暂无步骤</p></div>
         </div>
         <div class="planner-actions">
           <button class="btn btn-primary" id="plannerStart" type="button">开始自动计划</button>
@@ -333,17 +412,17 @@
           <button class="btn btn-danger-ghost" id="plannerCancel" type="button">取消计划</button>
         </div>
         <div class="planner-runs">
-          <div class="planner-subhead"><b>本次运行账本</b><span id="plannerScheduler">调度器等待指令</span></div>
+          <div class="planner-subhead"><b>运行记录</b><span id="plannerScheduler">等待调度</span></div>
           <div id="plannerRuns" class="planner-run-list"><span class="planner-empty">暂无运行记录</span></div>
         </div>
       </section>
 
-      <div class="workspace" data-adventure-only hidden>
+      <div class="workspace" id="advBoard" data-adv-board>
         <div class="content-column">
           <section class="toolbar glass" aria-label="筛选植物">
             <label class="search-box" for="searchInput">
               <svg class="icon"><use href="#i-search"/></svg>
-              <input id="searchInput" type="search" autocomplete="off" placeholder="搜索编号、世界或关卡，例如 #17 / 失落之城">
+              <input id="searchInput" type="search" autocomplete="off" placeholder="搜索植物、世界或关卡">
               <kbd>Ctrl K</kbd>
             </label>
             <div class="toolbar-row">
@@ -356,22 +435,19 @@
             </div>
           </section>
 
-          <div class="list-summary"><span id="filterSummary">显示全部探险位置</span><button id="btnClearFilter" class="text-btn" type="button" hidden>清除筛选</button></div>
+          <div class="list-summary"><span id="filterSummary">共 40 项</span><button id="btnClearFilter" class="text-btn" type="button" hidden>清除筛选</button></div>
           <section id="worlds" class="worlds" aria-live="polite"></section>
+          <nav class="plants-pager" id="plantsPager" aria-label="植物分页" hidden>
+            <button class="plants-arrow" id="plantsPrev" type="button" aria-label="上一页"><svg class="icon"><use href="#i-chevron"/></svg>上一页</button>
+            <div class="plants-page-numbers" id="plantsPageNumbers"></div>
+            <button class="plants-arrow" id="plantsNext" type="button" aria-label="下一页">下一页<svg class="icon"><use href="#i-chevron"/></svg></button>
+          </nav>
           <div id="emptyState" class="empty-state glass" hidden>
             <div class="empty-art"><svg class="icon"><use href="#i-search"/></svg></div>
-            <h3>这里暂时没有匹配的植物</h3>
-            <p>换一个关键词或状态试试看。</p>
+            <h3>没有匹配的植物</h3>
             <button class="btn btn-ghost" id="btnResetFilters" type="button">重置筛选</button>
           </div>
 
-          <section class="catalog-note glass">
-            <div class="catalog-note-icon"><svg class="icon"><use href="#i-spark"/></svg></div>
-            <div>
-              <strong>关于植物名字与图片</strong>
-              <p>目前 40 项先用全局序号标识；36 个可查看的奖励拼图已从你的实机截屏裁剪。被“次数耗尽 / 未解锁”遮住的 4 个位置保留编号与归属世界，等待你后续告诉我名字。</p>
-            </div>
-          </section>
         </div>
 
         <aside class="right-rail">
@@ -383,41 +459,26 @@
               <div class="capacity-dots" id="capacityDots"></div>
             </div>
             <div class="selected-list" id="selectedList"></div>
-            <div class="selection-hint" id="selectionHint">从左侧勾选状态为“可开始”的植物。</div>
+            <div class="selection-hint" id="selectionHint"></div>
             <button class="btn btn-primary btn-wide" id="btnStart" type="button" disabled>
               <svg class="icon"><use href="#i-play"/></svg><span id="btnStartText">开始所选探险</span>
             </button>
             <button class="text-btn clear-btn" id="btnClearSelection" type="button" hidden>清空选择</button>
-            <div class="safety-note">
-              <svg class="icon"><use href="#i-shield"/></svg>
-              <p>只点行内<strong>开始</strong>、弹窗<strong>自动选择</strong>，确认开始按钮变紫后才点<strong>开始探险</strong>。不花钻石买次数，不中止他人探险。</p>
-            </div>
           </section>
 
-          <section class="activity-panel glass" id="activity" aria-live="polite">
-            <div class="activity-head">
-              <div>
-                <div class="panel-kicker"><span>LIVE ACTIVITY</span></div>
-                <h2>执行流水</h2>
-              </div>
-              <span class="task-badge badge-idle" id="taskStatusBadge">待命中</span>
-            </div>
-            <div id="taskSummary" class="task-summary">还没有任务。点“同步探险状态”开始第一次只读巡检。</div>
-            <div class="progress-track" id="taskProgressTrack"><div class="progress-fill" id="taskProgressBar"></div></div>
-            <div class="progress-label"><span id="taskStep">等待任务</span><span id="taskPercent">0%</span></div>
-            <div class="event-log" id="eventLog"></div>
-            <button class="btn btn-danger-ghost btn-wide" id="btnCancel" type="button" hidden>请求停止</button>
-            <div class="recent-tasks" id="recentTasks"></div>
+          <section class="rail-help" aria-label="流水入口">
+            <span class="rail-help-icon"><svg class="icon"><use href="#i-list"/></svg></span>
+            <strong>执行流水</strong>
+            <button class="rail-link" id="advOpenActivity" type="button">查看记录 <svg class="icon"><use href="#i-chevron"/></svg></button>
           </section>
         </aside>
       </div>
+      </section>
 
       <section class="signin-view" id="signinView" hidden aria-label="每日签到">
         <div class="signin-hero glass">
           <div>
-            <div class="cf-eyebrow"><span>FEATURE 02</span><i></i> DAILY CHECK-IN · ADAPTIVE VISION</div>
-            <h1>每日签到<span class="cf-title-mark">.</span></h1>
-            <p class="cf-lede">不是写死第几天、哪一行。实时定位左上角入口，用<strong>高亮框与绿勾的形状/颜色</strong>判断状态；奖励换了、格子挪了、交互不同，仍按当前画面决定下一步。</p>
+            <h1>每日签到</h1>
           </div>
           <div class="signin-seal"><svg class="icon"><use href="#i-calendar"/></svg><span id="signinDateSeal">今日</span></div>
         </div>
@@ -431,20 +492,14 @@
               <div class="signin-mark"><svg class="icon"><use href="#i-calendar"/></svg></div>
               <div class="signin-copy">
                 <h2 id="signinTitle">今日签到尚未执行</h2>
-                <p id="signinHint">今天只做了只读主页巡检，不会在首次接入时擅自消耗你的签到机会。</p>
+                <p id="signinHint">今日可领取一次。</p>
               </div>
               <button class="signin-btn" id="btnSignin" type="button"><svg class="icon"><use href="#i-calendar"/></svg><span id="btnSigninText">执行每日签到</span></button>
             </div>
-            <div class="signin-guards">
-              <div><b>入口实时定位</b><span>模板分 + 红色提醒辅助，不用固定点击坐标。</span></div>
-              <div><b>位置无关识别</b><span>找绿色高亮框的连通域与框内绿勾，不数奖励格子。</span></div>
-              <div><b>未知即停手</b><span>只点入口、今日框、通用暖金关闭X；不猜领取/充值/广告按钮。</span></div>
-              <div><b>同日幂等</b><span>已签绿勾、红点消失或已发出动作，同一天绝不重复点。</span></div>
-            </div>
           </section>
           <section class="signin-history glass" aria-labelledby="signinHistoryTitle">
-            <div class="signin-card-head"><div class="panel-kicker"><span>CHECK-IN LEDGER</span></div><h2 id="signinHistoryTitle">签到账本</h2></div>
-            <div id="signinHistoryList" class="signin-history-list"><p class="signin-empty">还没有签到运行记录。实机领取验证暂定明天，今天保留机会。</p></div>
+            <div class="signin-card-head"><h2 id="signinHistoryTitle">签到记录</h2></div>
+            <div id="signinHistoryList" class="signin-history-list"><p class="signin-empty">暂无记录</p></div>
           </section>
         </div>
       </section>
@@ -452,9 +507,7 @@
       <section class="signin-view friend-view" id="friendLikeView" hidden aria-label="好友点赞">
         <div class="signin-hero friend-hero glass">
           <div>
-            <div class="cf-eyebrow"><span>FEATURE 03</span><i></i> DAILY FRIEND LIKE · ONE CAREFUL TAP</div>
-            <h1>好友点赞<span class="cf-title-mark">.</span></h1>
-            <p class="cf-lede">从稳定主页进入<strong>日常 → 好友</strong>，先读【一键点赞】按钮的金色底色：金色表示今天还可点，灰色表示已点过。只有模板实时命中才点击；按钮变灰才确认生效，随后关闭面板并用连续稳定画面确认已经回到主界面。</p>
+            <h1>好友点赞</h1>
           </div>
           <div class="signin-seal friend-seal"><svg class="icon"><use href="#i-heart"/></svg><span id="friendLikeSeal">今日</span></div>
         </div>
@@ -468,44 +521,34 @@
               <div class="signin-mark"><svg class="icon"><use href="#i-heart"/></svg></div>
               <div class="signin-copy">
                 <h2 id="friendLikeTitle">今日好友点赞尚未执行</h2>
-                <p id="friendLikeHint">准备就绪后点击执行：自动打开日常、进入好友，可点时只点一次一键点赞；已变灰则不重复点击，并返回稳定主页。</p>
+                <p id="friendLikeHint">可点时点赞一次，已点赞则跳过。</p>
               </div>
               <button class="signin-btn" id="btnFriendLike" type="button"><svg class="icon"><use href="#i-heart"/></svg><span id="btnFriendLikeText">执行好友点赞</span></button>
             </div>
-            <div class="signin-guards">
-              <div><b>入口实时定位</b><span>稳定主页→日常→好友，每一步用模板确认面板/入口再点击。</span></div>
-              <div><b>颜色识别已点</b><span>按钮形状不变，比较金色像素：可点约8千，已点约0；灰按钮不重点。</span></div>
-              <div><b>结果可复核</b><span>点击后等待按钮由金变灰并保留前后截图，未确认不重复点。</span></div>
-              <div><b>操作完回主页</b><span>只点验证过的好友关闭X，连续确认稳定home后才记为收尾完成。</span></div>
-            </div>
           </section>
           <section class="signin-history glass friend-history" aria-labelledby="friendLikeHistoryTitle">
-            <div class="signin-card-head"><div class="panel-kicker"><span>FRIEND LIKE LEDGER</span></div><h2 id="friendLikeHistoryTitle">点赞账本</h2></div>
-            <div id="friendLikeHistoryList" class="signin-history-list"><p class="signin-empty">还没有好友点赞运行记录。执行后会在这里显示当天是否已点赞、留证数量和是否确认回主页。</p></div>
+            <div class="signin-card-head"><h2 id="friendLikeHistoryTitle">点赞记录</h2></div>
+            <div id="friendLikeHistoryList" class="signin-history-list"><p class="signin-empty">暂无记录</p></div>
           </section>
         </div>
       </section>
 
-      <footer class="page-footer" data-adventure-only hidden>
-        <span>花园事务台 <i>·</i> 本地单机自动化控制台</span>
-        <span>观察 → 计划 → 白名单动作 → 复核 → 落库</span>
-      </footer>
     </main>
   </div>
 
   <div id="plannerPicker" class="planner-picker-overlay" hidden>
     <section class="planner-picker-dialog" role="dialog" aria-modal="true" aria-labelledby="plannerPickerTitle">
       <header class="planner-picker-head">
-        <div><div class="panel-kicker"><span>PLANT ATLAS · 每页8项</span></div><h2 id="plannerPickerTitle">选择探险植物</h2><p id="plannerPickerContext">为今日计划挑选目标；卡片显示图标、关卡、时长、次数与当前状态。</p></div>
+        <div><h2 id="plannerPickerTitle">选择探险植物</h2><p id="plannerPickerContext">今日计划</p></div>
         <button type="button" class="planner-picker-close" id="plannerPickerClose" aria-label="关闭植物选择器"><svg class="icon"><use href="#i-x"/></svg></button>
       </header>
       <div class="planner-picker-tools">
-        <label class="planner-picker-search"><svg class="icon"><use href="#i-search"/></svg><input id="plannerPickerSearch" type="search" autocomplete="off" placeholder="搜索名称、编号、世界或关卡，例如 闪电芦苇 / #09 / 月球"></label>
+        <label class="planner-picker-search"><svg class="icon"><use href="#i-search"/></svg><input id="plannerPickerSearch" type="search" autocomplete="off" placeholder="搜索植物、编号、世界或关卡"></label>
         <div class="planner-picker-filters" id="plannerPickerFilters" role="group" aria-label="按当前探险状态筛选"></div>
       </div>
       <div class="planner-picker-summary" id="plannerPickerSummary"></div>
       <div class="planner-picker-grid" id="plannerPickerGrid"></div>
-      <div class="planner-picker-empty" id="plannerPickerEmpty" hidden><strong>这一页没有符合条件的植物</strong><span>换一个关键词或状态筛选，或清除搜索。</span></div>
+      <div class="planner-picker-empty" id="plannerPickerEmpty" hidden><strong>没有匹配的植物</strong></div>
       <footer class="planner-picker-foot">
         <span id="plannerPickerPageInfo">第1 / 1页</span>
         <div class="planner-picker-pager"><button type="button" class="btn btn-ghost" id="plannerPickerPrev">← 上一页</button><div class="planner-picker-pages" id="plannerPickerPages"></div><button type="button" class="btn btn-ghost" id="plannerPickerNext">下一页 →</button></div>

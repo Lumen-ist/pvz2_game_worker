@@ -87,13 +87,17 @@ class HttpApiTest(unittest.TestCase):
             self.assertIn(token, html)
         for token in ('id="signinView"', 'id="btnSignin"', 'data-view="signin"'):
             self.assertIn(token, html)
-        for token in ('id="friendLikeView"', 'id="btnFriendLike"', 'data-view="friend_like"', "金色像素", "确认已经回到主界面"):
+        for token in ('id="friendLikeView"', 'id="btnFriendLike"', 'data-view="friend_like"'):
             self.assertIn(token, html)
-        # 2026-12-17 简洁版金币页：旧资料移除、顶部数据纠正、历史新增真实总用时列。
-        for token in ("×15", "三列同步变身株", "+4,500–5,000", "实测单轮金币 · 5,000封顶", "<th>总用时</th>"):
+        # v3.1：只保留数据、状态与操作；旧版宣传语/数量卖点/原理说明卡全部退出可见界面。
+        for token in ("本轮计划", "最近运行", "<th>总用时</th>", "开始刷金币", "一键领取已完成"):
             self.assertIn(token, html)
-        for removed in ("×10", "灰色变身株", "+1,500~5,000", "一条实机验证过的闭环", 'id="cfSteps"',
-                        "cf-flow glass", "cf-safety glass", "只做验证过的动作", "side-architecture", "自动化管线"):
+        for removed in ("×15", "三列同步变身株", "+4,500–5,000", "实测单轮金币 · 5,000封顶",
+                        "×10", "灰色变身株", "+1,500~5,000", "一条实机验证过的闭环", 'id="cfSteps"',
+                        "cf-flow glass", "cf-safety glass", "只做验证过的动作", "side-architecture", "自动化管线",
+                        "看清每个探险位置的真实状态", "每个空闲小队", "按优先级和空闲小队动态派发",
+                        "想看自动过程", 'class="hero-chips"', 'class="cf-lede"', 'class="signin-guards"',
+                        'class="cf-precondition"', "日志完整度"):
             self.assertNotIn(removed, html)
         app_js = self.request("/web/app.js")[2].decode("utf-8")
         self.assertIn("function formatElapsed", app_js)
@@ -101,20 +105,20 @@ class HttpApiTest(unittest.TestCase):
         self.assertNotIn("cfSteps", app_js)
         for token in ("shutdownAfter", "shutdown_after: shutdownAfter", "被探险计划抢占时不会关闭设备"):
             self.assertIn(token, app_js if token != "被探险计划抢占时不会关闭设备" else html)
-        for token in ("renderFriendLike", "requestFriendLike", "/api/friend-like/run", "按钮由金色变灰", "好友一键点赞并回主页"):
+        for token in ("renderFriendLike", "requestFriendLike", "/api/friend-like/run", "好友一键点赞并回主页", "今日好友点赞已完成"):
             self.assertIn(token, app_js)
         # 启动/接管游戏必须有持续可见的界面反馈，不能只靠瞬时toast且被旧金币任务视图遮住。
         for token in ("renderOpenGameTask", "实况 · 启动接管", "接管中…", "接管完成",
-                      "btnOpenGame.classList.toggle(\"is-busy\"", "可以开始后续任务"):
+                      "btnOpenGame.classList.toggle(\"is-busy\"", "已到主界面"):
             self.assertIn(token, app_js)
         for token in ("renderPlanner", "plannerSave", "adventure_planning", "/api/adventure-plans/recommend",
                       "探险到期 · 待续跑", "plannerOptionsSignature", "plannerPickerItems", "plannerPickCardHtml",
                       "data-picker-page", "PLANNER_PAGE_SIZE = 8", "plannerTemplateDraft", "plannerTemplateStepsForApi",
                       "/api/adventure-plan-templates/save", "/api/adventure-plan-templates/apply",
-                      "renderPlannerPicker", "从今日计划复制", "规划列表已同步探险状态"):
+                      "renderPlannerPicker", "从今日计划复制", "状态同步 "):
             self.assertIn(token, app_js)
         for token in ('id="adventurePlanner"', 'id="plannerAdd"', 'id="plannerStart"', 'id="plannerPause"', 'id="plannerRuns"',
-                      'id="plannerDataNote"', "同一植物同时只能1条", 'id="plannerPicker"', 'id="plannerPickerGrid"',
+                      'id="plannerDataNote"', 'id="plannerPicker"', 'id="plannerPickerGrid"',
                       'id="plannerPickerPages"', 'id="plannerItemButton"', 'id="plannerTemplatePane"',
                       'id="plannerTemplateSave"', 'id="plannerTemplateApplyStart"', 'id="plannerTemplateApplyDraft"',
                       'data-planner-mode="template"'):
@@ -302,6 +306,129 @@ class HttpApiTest(unittest.TestCase):
         st, _, raw = self.request(f"/api/tasks/{task['id']}/cancel", "POST", {})
         self.assertEqual(st, 200)
         # 临时库无真实设备可触碰，且 start_worker=False，仅验证入队协议。
+
+    def test_task_history_api_returns_all_events_and_live_tail(self):
+        task = self.service.store.create_task("coinfarm", "run", {"rounds": 300})
+        for i in range(1, 421):
+            self.service.store.add_event(task["id"], f"第{i}轮记录：" + "长文本" * 24)
+        expected = 421  # add_event 420 条 + create_task 自动写入的 1 条创建事件。
+
+        st, _, raw = self.request(f"/api/tasks/{task['id']}")
+        self.assertEqual(st, 200, raw)
+        detail = json.loads(raw)["task"]
+        # 旧接口默认只返回最早 300 条；完整历史必须突破这个上限，尾部第 420 轮不能丢。
+        self.assertEqual(len(detail["events"]), expected)
+        self.assertEqual(detail["event_count"], expected)
+        self.assertEqual(detail["event_page"], {
+            "total": expected, "matched": expected, "returned": expected,
+            "has_more": False, "before_id": None, "after_id": None,
+        })
+        self.assertIn("第420轮记录", detail["events"][-1]["message"])
+
+        st, _, raw = self.request(f"/api/tasks/{task['id']}?limit=50")
+        page = json.loads(raw)["task"]
+        self.assertEqual(len(page["events"]), 50)
+        self.assertEqual(page["event_page"]["total"], expected)
+        self.assertTrue(page["event_page"]["has_more"])
+        self.assertEqual(page["events"][0]["id"], detail["events"][0]["id"])
+
+        after_id = detail["events"][-11]["id"]
+        st, _, raw = self.request(f"/api/tasks/{task['id']}?after_id={after_id}&limit=5")
+        self.assertEqual(st, 200, raw)
+        inc = json.loads(raw)["task"]
+        self.assertEqual([e["id"] for e in inc["events"]], [e["id"] for e in detail["events"][-10:-5]])
+        self.assertEqual(inc["event_page"]["matched"], 10)
+        self.assertTrue(inc["event_page"]["has_more"])
+
+        before_id = detail["events"][-10]["id"]
+        st, _, raw = self.request(f"/api/tasks/{task['id']}?before_id={before_id}&limit=5")
+        earlier = json.loads(raw)["task"]
+        self.assertEqual([e["id"] for e in earlier["events"]], [e["id"] for e in detail["events"][-15:-10]])
+        self.assertTrue(earlier["event_page"]["has_more"])
+
+        st, _, raw = self.request("/api/tasks?limit=10&offset=0")
+        listing = json.loads(raw)
+        self.assertEqual((st, listing["total"], len(listing["tasks"])), (200, 1, 1))
+        summary = listing["tasks"][0]
+        self.assertEqual((summary["id"], summary["event_count"], summary["feature"]), (task["id"], expected, "coinfarm"))
+        self.assertNotIn("result", summary)
+        self.assertNotIn("payload", summary)
+        st, _, raw = self.request("/api/tasks?feature=adventure")
+        self.assertEqual((st, json.loads(raw)["total"]), (200, 0))
+        self.assertEqual(self.request("/api/tasks?limit=0")[0], 400)
+        self.assertEqual(self.request(f"/api/tasks/{task['id']}?limit=0")[0], 400)
+        self.assertEqual(self.request(f"/api/tasks/{task['id']}?before_id=1&after_id=2")[0], 400)
+
+        # 概览 / 运行中任务必须携带最近 300 条（而不是最早的 300 条），
+        # 否则第 20 多轮之后的日志永远不会出现在金币工坊实时流水与手工刷新中。
+        self.service.store.claim_next_task()
+        ov = json.loads(self.request("/api/overview")[2])
+        active = ov["active_task"]
+        self.assertEqual(active["event_count"], expected)
+        self.assertEqual(len(active["events"]), 300)
+        self.assertTrue(active["events_limited"])
+        self.assertEqual(active["events_showing"], 300)
+        self.assertIn("第420轮记录", active["events"][-1]["message"])
+        self.assertNotIn("任务已创建", active["events"][0]["message"])
+
+    def test_ui_v3_activity_center_and_theme_assets(self):
+        html = self.request("/")[2].decode("utf-8")
+        for token in (
+            'id="activityView"', 'id="activityTaskList"', 'id="activityLog"',
+            'id="activityFeatureFilters"', 'id="activityCancelTask"', 'id="activityFollowLatest"',
+            'id="navActivity"', 'data-view="activity"', 'id="cfOpenActivity"',
+            'id="advOpenActivity"', 'id="advTabBoard"', 'id="advTabPlanner"',
+            'href="/web/theme.css"', 'id="adventureView"',
+        ):
+            self.assertIn(token, html)
+        # 执行流水是独立的 view，不再伪装成“跳去植物探险再滚动定位”。
+        self.assertNotIn('href="#activity"', html)
+        self.assertNotIn('data-view-link="adventure"', html)
+        self.assertNotIn('data-adventure-only hidden>', html)
+        self.assertEqual(html.count('id="adventureView"'), 1)
+        app_js = self.request("/web/app.js")[2].decode("utf-8")
+        for token in (
+            "async function loadActivityTasks", "async function openActivityTask", "async function pollActivityDetail",
+            "after_id=${lastId}", "已全部显示", "const target = [\"adventure\", \"signin\", \"friend_like\", \"activity\"]",
+            "function applyAdventureTab", "function paintCoinfarmLog", "openCurrentActivity",
+        ):
+            self.assertIn(token, app_js)
+        st, _, raw = self.request("/web/theme.css")
+        self.assertEqual(st, 200)
+        theme = raw.decode("utf-8")
+        for token in (
+            ".activity-shell", ".task-list-item", ".activity-log-row", ".task-stat-grid",
+            ".cf-monitor", ".adventure-view", ".planner-picker-dialog", "grid-template-columns: 322px minmax(0, 1fr)",
+            "@media (max-width: 1040px)",
+        ):
+            self.assertIn(token, theme)
+
+    def test_ui_v3_1_horizontal_plant_paging_and_no_marketing_copy(self):
+        html = self.request("/")[2].decode("utf-8")
+        for token in ('id="plantsPager"', 'id="plantsPrev"', 'id="plantsNext"', 'id="plantsPageNumbers"'):
+            self.assertIn(token, html)
+        # 植物列表不再按世界纵向堆叠；由独立分页条左右翻页。
+        for removed in ("hero-chips", "heroTabs", "heroWorlds", "heroTotal", "signin-guards",
+                        "cf-precondition", "cf-coin-stage", "claim-hint", "每天只", "实机领取验证暂定明天"):
+            self.assertNotIn(removed, html)
+        app_js = self.request("/web/app.js")[2].decode("utf-8")
+        for token in (
+            "function measurePlantPageSize", "function goPlantsPage", "function schedulePlantFit",
+            "plantPageDirection", 'data-plant-page="${p}"', "plants-page-gap", "pointerType === \"mouse\"",
+            "slide-${plantPageDirection}", "ResizeObserver(() => schedulePlantFit())",
+            "goPlantsPage(plantPage + (dx < 0 ? 1 : -1))", "paintCoinfarmLog",
+        ):
+            self.assertIn(token, app_js)
+        for removed in ("点击卡片或按钮选择", "还没有运行记录，选择轮数后开始第一轮金币之旅",
+                        "今天只做了只读主页观察", "每日幂等保护已生效", "总用时 ÷ 已完成轮数",
+                        "完整保留 · 无截断", "正在编辑新每日模板 · 配置后保存"):
+            self.assertNotIn(removed, app_js)
+        theme = self.request("/web/theme.css")[2].decode("utf-8")
+        for token in (
+            ".plants-pager", ".plants-arrow", ".plants-page-btn", "@keyframes plantsSlideNext",
+            "grid-template-columns: repeat(auto-fill, minmax(205px, 1fr))", "overflow: hidden; scrollbar-gutter: auto",
+        ):
+            self.assertIn(token, theme)
 
     def test_unknown_route_and_traversal(self):
         self.assertEqual(self.request("/api/nope")[0], 404)

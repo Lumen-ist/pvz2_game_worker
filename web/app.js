@@ -48,7 +48,16 @@ let finalizedTaskId = null;
 let lastTaskView = null;
 let worldSig = "";
 let worldOptionsBuilt = false;
+let plantPage = 1;
+let plantPageSize = 6;
+let plantPageCount = 1;
+let plantPageDirection = null;
+let plantFilterSig = "";
+let plantResizeQueued = false;
+let plantSwipe = null;
+let suppressPlantClick = false;
 let currentView = "coinfarm";
+let adventureTab = "board";
 let selectedRounds = 0;
 let customRoundsActive = false;
 const CF_MAX_ROUNDS = 500;
@@ -57,15 +66,14 @@ const dom = {
   worlds: $("#worlds"), stats: $("#stats"), filters: $("#statusFilters"),
   worldFilter: $("#worldFilter"), search: $("#searchInput"), empty: $("#emptyState"),
   listSummary: $("#filterSummary"), clearFilter: $("#btnClearFilter"),
+  plantsPager: $("#plantsPager"), plantsPrev: $("#plantsPrev"), plantsNext: $("#plantsNext"), plantsPageNumbers: $("#plantsPageNumbers"),
   selectionList: $("#selectedList"), selectionCount: $("#selectionCount"),
   selectionHint: $("#selectionHint"), btnStart: $("#btnStart"), btnStartText: $("#btnStartText"),
   capacityText: $("#capacityText"), capacityDots: $("#capacityDots"), btnClearSelection: $("#btnClearSelection"),
   squadIdle: $("#squadIdle"), squadTotal: $("#squadTotal"), squadDots: $("#squadDots"),
   lastSync: $("#lastSyncText"), onlineDot: $("#onlineDot"), onlineText: $("#onlineText"),
-  taskBadge: $("#taskStatusBadge"), taskSummary: $("#taskSummary"),
-  progressBar: $("#taskProgressBar"), taskStep: $("#taskStep"), taskPercent: $("#taskPercent"),
-  eventLog: $("#eventLog"), btnCancel: $("#btnCancel"), recentTasks: $("#recentTasks"),
   btnRefresh: $("#btnRefresh"), btnOpenGame: $("#btnOpenGame"), toastRoot: $("#toastRoot"),
+  navActivityPulse: $("#navActivityPulse"),
 };
 
 const cfDom = {
@@ -78,11 +86,12 @@ const cfDom = {
   lastRunNote: $("#cfLastRunNote"), history: $("#cfHistory"),
   badge: $("#cfTaskBadge"), summary: $("#cfTaskSummary"), bar: $("#cfProgressBar"), step: $("#cfTaskStep"),
   percent: $("#cfTaskPercent"), log: $("#cfEventLog"), cancel: $("#cfCancel"),
+  eventCount: $("#cfEventCount"), openActivity: $("#cfOpenActivity"),
 };
 
 const claimDom = {
-  badge: $("#claimBadge"), hint: $("#claimHint"), candidates: $("#claimCandidates"),
-  button: $("#btnClaim"), label: $("#btnClaimText"), note: $("#btnClaimNote"),
+  badge: $("#claimBadge"), candidates: $("#claimCandidates"),
+  button: $("#btnClaim"), label: $("#btnClaimText"),
 };
 const plannerDom = {
   status: $("#plannerStatus"), itemButton: $("#plannerItemButton"), itemText: $("#plannerItemButtonText"), count: $("#plannerCount"), priority: $("#plannerPriority"),
@@ -123,6 +132,36 @@ const signinDom = {
 const friendLikeDom = {
   view: $("#friendLikeView"), state: $("#friendLikeState"), title: $("#friendLikeTitle"), hint: $("#friendLikeHint"),
   button: $("#btnFriendLike"), buttonText: $("#btnFriendLikeText"), history: $("#friendLikeHistoryList"), seal: $("#friendLikeSeal"),
+};
+const activityDom = {
+  view: $("#activityView"), list: $("#activityTaskList"), listCount: $("#activityTaskListCount"),
+  totalTasks: $("#activityTotalTasks"), runningTasks: $("#activityRunningTasks"), filters: $("#activityFeatureFilters"),
+  reload: $("#activityReload"), empty: $("#activityEmpty"), body: $("#activityDetailBody"),
+  title: $("#activityTaskTitle"), kicker: $("#activityTaskKicker"), id: $("#activityTaskId"),
+  badge: $("#activityTaskBadge"), error: $("#activityTaskError"), stats: $("#activityTaskStats"),
+  log: $("#activityLog"), logCount: $("#activityLogCount"), logEmpty: $("#activityLogEmpty"),
+  search: $("#activityLogSearch"), onlyProblems: $("#activityOnlyProblems"), copyLog: $("#activityCopyLog"),
+  followLatest: $("#activityFollowLatest"), cancel: $("#activityCancelTask"),
+};
+let adventureTabBoard = null;
+let adventureTabPlanner = null;
+let activityTasks = [];
+let activityTaskId = null;
+let activityDetail = null;
+let activityTasksLoading = false;
+let activityDetailLoading = false;
+let activityFeature = "all";
+let activityLogQuery = "";
+let activityOnlyProblems = false;
+let activityAutoFollow = true;
+let activityPollTick = 0;
+let activityListSignature = "";
+let activityLastActiveId = null;
+let pendingActivityTaskId = null;
+const ACTIVITY_LEVELS = {
+  info: ["记录", "is-info"], success: ["完成", "is-success"],
+  warning: ["注意", "is-warning"], warn: ["注意", "is-warning"],
+  error: ["错误", "is-error"], critical: ["严重", "is-error"],
 };
 
 function toast(message, type = "info") {
@@ -197,9 +236,6 @@ function statusInfo(status) {
 function renderHeader() {
   const adv = overview.adventure;
   const s = adv.summary;
-  $("#heroTabs").textContent = s.tabs;
-  $("#heroWorlds").textContent = s.worlds;
-  $("#heroTotal").textContent = s.total;
   dom.squadIdle.textContent = adv.idle_squads;
   dom.squadTotal.textContent = adv.total_squads;
   dom.squadDots.innerHTML = Array.from({ length: adv.total_squads }, (_, i) => `<i class="${i < adv.idle_squads ? "is-full" : ""}"></i>`).join("");
@@ -212,10 +248,14 @@ function renderHeader() {
   dom.btnOpenGame.disabled = busy;
   dom.btnOpenGame.classList.toggle("is-busy", openActive);
   dom.btnOpenGame.setAttribute("aria-busy", openActive ? "true" : "false");
-  dom.btnOpenGame.title = openActive ? "正在启动或接管游戏，进度显示在右侧实况区域" : "启动或接管游戏到稳定主界面";
+  dom.btnOpenGame.title = openActive ? "正在启动或接管游戏，进度会实时写入执行流水" : "启动或接管游戏到稳定主界面";
   const openLabel = dom.btnOpenGame.querySelector("span");
   if (openLabel) openLabel.textContent = openActive ? (overview.active_task.status === "cancel_requested" ? "正在收尾…" : "接管中…") : "启动 / 接管游戏";
   dom.btnRefresh.title = busy ? "当前有任务在执行，完成后再同步" : "逐页扫描 9 个页签并更新 40 项真实状态（只读，不点开始）";
+  if (dom.navActivityPulse) {
+    dom.navActivityPulse.hidden = !busy;
+    dom.navActivityPulse.title = busy ? `正在执行：${taskTitle(overview.active_task)}` : "";
+  }
 }
 
 function renderStats() {
@@ -272,34 +312,28 @@ function renderCard(item) {
   const avail = item.selectable;
   const title = item.confirmed_title ? `${esc(item.world_name)}<span class="stage-sep">·</span>${esc(item.stage)}` : `${esc(item.title)}`;
   let name = item.name_confirmed && item.name ? item.name : `植物 #${pad2(item.ordinal)}`;
-  let sub = item.name_confirmed && item.name ? esc(item.title) : (item.confirmed_title ? "名称待确认" : "关卡与名称待补充");
-  if (item.status === "locked" && item.requirement) sub = "未解锁位置 · 名称待补充";
   let meta = "";
   if (item.duration_seconds) meta += `<span class="meta-pill">${icon("clock")}${esc(formatDuration(item.duration_seconds, item.duration))}</span>`;
   meta += `<span class="meta-pill is-num">${icon("hourglass")}${cardAttempts(item, meta)}</span>`;
   let note = "";
   if (item.status === "locked") note = item.requirement || "尚未解锁";
-  else if (item.status === "completed") note = item.icon_url ? "金色横幅可领取" : "名称与图标将在可查看时补充";
-  else if (item.status === "exhausted") note = item.note || "明日再来";
-  else if (item.status === "unknown") note = "识别器暂停操作，请先同步";
-  else if (chosen) note = "已加入本次出战";
-  else note = item.icon_url ? "点击卡片或按钮选择" : "";
+  else if (item.status === "completed") note = "奖励可领取";
+  else if (item.status === "exhausted") note = item.note || "今日次数已用完";
+  else if (item.status === "unknown") note = "请先同步状态";
   let buttonLabel = chosen ? `${icon("check")}已选择` : "选择";
   if (!avail) buttonLabel = item.status === "completed" ? "待领取" : item.status === "unknown" ? "待确认" : item.status === "locked" ? "未解锁" : "不可选";
   return `<article class="plant-card status-${item.status} ${avail ? "selectable" : "is-unavailable"} ${chosen ? "is-selected" : ""}" data-card-id="${item.id}" style="--wc:${colorForTheme(item.world_theme, 0)};--mc:${info.color};--mc2:${info.color}">
     <div class="card-top">
       ${cardIcon(item)}
       <div class="card-heading">
-        <span class="card-number">ADVENTURE / ${pad2(item.ordinal)}</span>
         <h3>${esc(name)}</h3>
         <span class="status-chip status-${item.status}">${icon(info.icon)}${esc(info.label)}</span>
       </div>
     </div>
     <div class="plant-title ${item.confirmed_title ? "" : "is-placeholder-title"}" title="${esc(item.title)}">${title}</div>
-    <div class="plant-sub ${item.status === "locked" ? "is-warn" : ""}">${esc(sub)} · 世界页签 ${esc(item.tab_label)}</div>
     <div class="card-meta">${meta}</div>
-    <div class="card-bottom">
-      <span class="lock-note" title="${esc(note)}">${esc(note)}</span>
+    <div class="card-bottom ${note ? "" : "is-action-only"}">
+      ${note ? `<span class="lock-note" title="${esc(note)}">${esc(note)}</span>` : ""}
       <button class="select-btn" type="button" data-select-id="${item.id}" ${avail ? "" : "disabled"} aria-pressed="${chosen}" aria-label="${avail ? (chosen ? `取消选择 ${name} ${item.title}` : `选择 ${name} ${item.title}`) : `${name} ${info.label}`}">${buttonLabel}</button>
     </div>
   </article>`;
@@ -322,48 +356,108 @@ function filteredItems() {
   });
 }
 
+function measurePlantPageSize() {
+  const el = dom.worlds;
+  if (!el || !el.clientWidth || !el.clientHeight) return 0;
+  const style = getComputedStyle(el);
+  const colGap = parseFloat(style.columnGap) || 8;
+  const rowGap = parseFloat(style.rowGap) || 8;
+  let cols = (style.gridTemplateColumns || "").trim().split(/\s+/).filter((x) => x && x !== "none").length;
+  if (!cols) cols = Math.max(1, Math.floor((el.clientWidth + colGap) / (205 + colGap)));
+  const sample = el.querySelector(".plant-card");
+  if (!sample) return 0;
+  const rowHeight = sample.getBoundingClientRect().height;
+  if (!rowHeight) return 0;
+  const rows = Math.max(1, Math.floor((el.clientHeight + rowGap) / (rowHeight + rowGap)));
+  return Math.max(1, Math.min(24, cols * rows));
+}
+
+function goPlantsPage(target) {
+  const next = Math.max(1, Math.min(plantPageCount, Number(target) || 1));
+  if (next === plantPage) return;
+  plantPageDirection = next > plantPage ? "next" : "prev";
+  plantPage = next;
+  renderWorlds(true);
+}
+
+function schedulePlantFit() {
+  if (plantResizeQueued || !overview || currentView !== "adventure" || adventureTab !== "board") return;
+  plantResizeQueued = true;
+  requestAnimationFrame(() => {
+    plantResizeQueued = false;
+    if (!overview || currentView !== "adventure" || adventureTab !== "board") return;
+    const fit = measurePlantPageSize();
+    if (fit > 0 && fit !== plantPageSize) {
+      plantPageSize = fit;
+      worldSig = "";
+      renderWorlds(true);
+    }
+  });
+}
+
 function renderWorlds(force = false) {
+  if (!overview) return;
   const adv = overview.adventure;
+  const filterSig = JSON.stringify([currentFilter, currentWorld, searchTerm]);
+  if (filterSig !== plantFilterSig) {
+    plantFilterSig = filterSig;
+    plantPage = 1;
+    plantPageDirection = null;
+    worldSig = "";
+  }
   const sig = JSON.stringify([
-    currentFilter, currentWorld, searchTerm, [...selected].sort(),
+    currentFilter, currentWorld, searchTerm, plantPage, plantPageSize, [...selected].sort(),
     adv.items.map((i) => [i.id, i.status, i.remaining_attempts, i.icon_url, i.title, i.name])
   ]);
   if (!force && sig === worldSig) return;
   worldSig = sig;
   const shown = filteredItems();
-  const shownIds = new Set(shown.map((x) => x.id));
-  let html = "";
-  for (const world of adv.worlds) {
-    const its = world.items.filter((i) => shownIds.has(i.id));
-    if (!its.length) continue;
-    const worldColor = colorForTheme(world.theme, 0);
-    const counts = {};
-    for (const it of its) counts[it.status] = (counts[it.status] || 0) + 1;
-    const countHtml = Object.entries(counts).map(([st, n]) => `<span class="world-count" style="--mc:${statusInfo(st).color}">${statusInfo(st).label} ${n}</span>`).join("");
-    html += `<section class="world-section" data-world="${world.id}" style="--wc:${worldColor}">
-      <div class="world-head">
-        <span class="world-index">${pad2(world.order)}</span>
-        <div class="world-title-wrap">
-          <h2>${esc(world.name)}</h2>
-          <div class="world-sub">${esc(world.tab_label)} 页签<i>·</i>${world.items.length} 个探险位置</div>
-        </div>
-        <div class="world-counts">${countHtml}</div>
-      </div>
-      <div class="cards">${its.map(renderCard).join("")}</div>
-    </section>`;
-  }
-  dom.worlds.innerHTML = html;
+  plantPageCount = Math.max(1, Math.ceil(shown.length / plantPageSize));
+  plantPage = Math.max(1, Math.min(plantPageCount, plantPage));
+  const start = (plantPage - 1) * plantPageSize;
+  const pageItems = shown.slice(start, start + plantPageSize);
+  dom.worlds.innerHTML = pageItems.map(renderCard).join("");
   dom.empty.hidden = shown.length > 0;
   const filteredActive = currentFilter !== "all" || currentWorld !== "all" || Boolean(searchTerm);
   dom.clearFilter.hidden = !filteredActive;
-  let summary = `显示 <b>${shown.length}</b> / ${adv.items.length} 个探险位置`;
+  let summary = `共 <b>${shown.length}</b> 项`;
   if (currentFilter !== "all") summary += ` · ${statusInfo(currentFilter).label}`;
   if (currentWorld !== "all") {
     const w = adv.worlds.find((x) => x.id === currentWorld);
     if (w) summary += ` · ${esc(w.name)}`;
   }
-  if (searchTerm) summary += ` · 搜索“${esc(searchTerm)}”`;
+  if (searchTerm) summary += ` · “${esc(searchTerm)}”`;
   dom.listSummary.innerHTML = summary;
+  dom.plantsPager.hidden = shown.length === 0 || plantPageCount <= 1;
+  if (!dom.plantsPager.hidden) {
+    dom.plantsPrev.disabled = plantPage <= 1;
+    dom.plantsNext.disabled = plantPage >= plantPageCount;
+    const pages = new Set([1, plantPageCount]);
+    for (let p = Math.max(1, plantPage - 1); p <= Math.min(plantPageCount, plantPage + 1); p++) pages.add(p);
+    if (plantPageCount <= 7) for (let p = 1; p <= plantPageCount; p++) pages.add(p);
+    const ordered = [...pages].sort((a, b) => a - b);
+    let previous = 0;
+    dom.plantsPageNumbers.innerHTML = ordered.map((p) => {
+      const gap = previous && p - previous > 1 ? `<span class="plants-page-gap" aria-hidden="true">…</span>` : "";
+      previous = p;
+      return `${gap}<button class="plants-page-btn ${plantPage === p ? "is-active" : ""}" type="button" data-plant-page="${p}" aria-label="第 ${p} 页" aria-current="${plantPage === p ? "page" : "false"}">${p}</button>`;
+    }).join("");
+  }
+  if (pageItems.length && currentView === "adventure" && adventureTab === "board") {
+    const fit = measurePlantPageSize();
+    if (fit > 0 && fit !== plantPageSize) {
+      plantPageSize = fit;
+      worldSig = "";
+      renderWorlds(true);
+      return;
+    }
+  }
+  dom.worlds.classList.remove("slide-next", "slide-prev");
+  if (plantPageDirection) {
+    void dom.worlds.offsetWidth;
+    dom.worlds.classList.add(`slide-${plantPageDirection}`);
+  }
+  plantPageDirection = null;
 }
 
 function renderSelection() {
@@ -375,7 +469,7 @@ function renderSelection() {
   dom.capacityText.textContent = `${chosen.length} / ${adv.idle_squads}`;
   dom.capacityDots.innerHTML = Array.from({ length: adv.total_squads }, (_, i) => `<i class="${i < chosen.length ? "is-used" : ""}"></i>`).join("");
   if (!chosen.length) {
-    dom.selectionList.innerHTML = `<div class="selected-empty">${icon("sprout")}<strong>还没有选择</strong><small>在左侧点选一项或多项可开始的植物</small></div>`;
+    dom.selectionList.innerHTML = `<div class="selected-empty">${icon("sprout")}<strong>未选择</strong></div>`;
   } else {
     dom.selectionList.innerHTML = chosen.map((it) => `<div class="selected-row">
       ${it.icon_url ? `<img src="${esc(it.icon_url)}" alt="">` : `<div class="mini-placeholder">?</div>`}
@@ -383,12 +477,11 @@ function renderSelection() {
       <button class="remove-pick" type="button" data-remove-id="${it.id}" aria-label="移除植物 #${pad2(it.ordinal)}" ${busy ? "disabled" : ""}>${icon("x")}</button>
     </div>`).join("");
   }
-  let hint = "从左侧勾选状态为“可开始”的植物。";
+  let hint = "";
   let hintClass = "";
-  if (busy) { hint = "当前有任务正在执行。完成并同步状态后，再提交下一批。"; }
-  else if (chosen.length > adv.idle_squads) { hint = `空闲小队只有 ${adv.idle_squads} 个，请取消 ${chosen.length - adv.idle_squads} 项，或等探险完成后再选。`; hintClass = "is-warning"; }
-  else if (chosen.length) { hint = `将按编号顺序依次开始这 ${chosen.length} 项，预计占用 ${chosen.length} 个空闲小队。`; hintClass = "is-ok"; }
-  else if (adv.idle_squads === 0) { hint = "目前的空闲小队为 0；可等待现有探险完成后再选择。"; hintClass = "is-warning"; }
+  if (busy) { hint = "任务执行中"; }
+  else if (chosen.length > adv.idle_squads) { hint = `超出空闲小队 ${chosen.length - adv.idle_squads} 项`; hintClass = "is-warning"; }
+  else if (adv.idle_squads === 0) { hint = "暂无空闲小队"; hintClass = "is-warning"; }
   dom.selectionHint.textContent = hint;
   dom.selectionHint.className = `selection-hint ${hintClass}`;
   const valid = !busy && chosen.length > 0 && chosen.length <= adv.idle_squads;
@@ -413,52 +506,320 @@ const TASK_STATUS = {
   failed: ["失败", "badge-failed"], cancelled: ["已取消", "badge-cancelled"],
 };
 
-function renderTask() {
-  const active = overview.active_task;
-  const task = active || lastTaskView;
-  dom.btnCancel.hidden = !active;
-  if (!task) {
-    dom.taskBadge.className = "task-badge badge-idle";
-    dom.taskBadge.textContent = "待命中";
-    dom.taskSummary.textContent = "还没有任务。点“同步探险状态”开始第一次只读巡检。";
-    dom.progressBar.style.width = "0%";
-    dom.progressBar.className = "progress-fill";
-    dom.taskStep.textContent = "等待任务";
-    dom.taskPercent.textContent = "0%";
-    dom.eventLog.innerHTML = "";
-    dom.recentTasks.innerHTML = "";
+/* ───────────── 执行流水：独立任务中心，完整读取与实时增量 ───────────── */
+function featureIconName(feature) {
+  return { coinfarm: "coins", adventure: "compass", signin: "calendar", friend_like: "heart", game: "gamepad" }[feature] || "list";
+}
+function featureDisplayName(feature) {
+  return { coinfarm: "金币工坊", adventure: "植物探险", signin: "每日签到", friend_like: "好友点赞", game: "设备与游戏" }[feature] || feature || "任务";
+}
+function taskIsLive(task) {
+  return !!task && ["queued", "running", "cancel_requested"].includes(task.status);
+}
+function taskElapsedSeconds(task) {
+  const result = task && task.result || {};
+  for (const v of [result.elapsed_seconds, result.elapsed]) {
+    if (v !== null && v !== undefined && v !== "" && Number.isFinite(Number(v))) return Number(v);
+  }
+  if (task && task.started_at && task.finished_at) {
+    const diff = (Date.parse(task.finished_at) - Date.parse(task.started_at)) / 1000;
+    if (Number.isFinite(diff) && diff >= 0) return diff;
+  }
+  return null;
+}
+function taskStatusLabel(task) {
+  if (task.status === "cancelled" && task.feature === "coinfarm" && task.result && task.result.stopped_by_user) return "已安全停止";
+  return TASK_STATUS[task.status] ? TASK_STATUS[task.status][0] : task.status;
+}
+function taskTone(task) {
+  if (task.status === "succeeded") return "badge-success";
+  if (task.status === "failed") return "badge-failed";
+  if (task.status === "cancelled") return "badge-cancelled";
+  if (task.status === "queued") return "badge-queued";
+  return "badge-running";
+}
+function activityFeatureCounts() {
+  const counts = { all: activityTasks.length, coinfarm: 0, adventure: 0, signin: 0, friend_like: 0, game: 0 };
+  for (const t of activityTasks) if (counts[t.feature] !== undefined) counts[t.feature] += 1;
+  counts.running = activityTasks.filter(taskIsLive).length;
+  return counts;
+}
+function filteredActivityTasks() {
+  return activityFeature === "all" ? activityTasks : activityTasks.filter((t) => t.feature === activityFeature);
+}
+function renderActivityList() {
+  if (!activityDom.list) return;
+  const counts = activityFeatureCounts();
+  const filtered = filteredActivityTasks();
+  if (activityDom.totalTasks) activityDom.totalTasks.textContent = counts.all.toLocaleString("en-US");
+  if (activityDom.runningTasks) activityDom.runningTasks.textContent = String(counts.running || 0);
+  if (activityDom.listCount) activityDom.listCount.textContent = activityFeature === "all" ? `共 ${counts.all} 条` : `显示 ${filtered.length} / 共 ${counts.all} 条`;
+  const countIds = { all: "activityCountAll", coinfarm: "activityCountCoinfarm", adventure: "activityCountAdventure", signin: "activityCountSignin", friend_like: "activityCountFriend", game: "activityCountGame" };
+  for (const [key, id] of Object.entries(countIds)) {
+    const el = document.getElementById(id);
+    if (el) el.textContent = String(counts[key] || 0).padStart(2, "0");
+  }
+  $$(".task-filter-chip", activityDom.filters).forEach((btn) => {
+    const active = btn.dataset.activityFeature === activityFeature;
+    btn.classList.toggle("is-active", active);
+    btn.setAttribute("aria-selected", String(active));
+  });
+  const sig = JSON.stringify([activityFeature, activityTaskId, filtered.map((t) => [t.id, t.status, t.event_count, t.current_step])]);
+  if (sig === activityListSignature) return;
+  activityListSignature = sig;
+  activityDom.list.innerHTML = filtered.length ? filtered.map((t) => {
+    const evCount = Number(t.event_count) || 0;
+    return `<button class="task-list-item ${t.id === activityTaskId ? "is-active" : ""}" type="button" role="option" aria-selected="${t.id === activityTaskId}" data-activity-task="${esc(t.id)}">
+      <span class="task-list-icon feature-${esc(t.feature)}">${icon(featureIconName(t.feature))}</span>
+      <span class="task-list-copy">
+        <span class="task-list-top"><strong>${esc(taskTitle(t))}</strong><em class="task-state ${taskTone(t)}"><i></i>${esc(taskStatusLabel(t))}</em></span>
+        <span class="task-list-meta"><span>${esc(formatTime(t.created_at, true))}</span><i></i><span>${evCount.toLocaleString("en-US")} 条记录</span></span>
+      </span>
+    </button>`;
+  }).join("") : `<div class="task-list-loading">这个筛选下没有任务记录。</div>`;
+  const current = activityDom.list.querySelector(".is-active");
+  if (current) current.scrollIntoView({ block: "nearest" });
+}
+function showActivityEmpty(title, text) {
+  if (!activityDom.empty) return;
+  activityDom.body.hidden = true;
+  activityDom.empty.hidden = false;
+  activityDom.empty.querySelector("h2").textContent = title;
+  activityDom.empty.querySelector("p").textContent = text;
+}
+function activityStatItems(task) {
+  const result = task.result || {};
+  const elapsed = taskElapsedSeconds(task);
+  const total = Number(activityDetail && activityDetail.total || task.event_count || 0);
+  const items = [];
+  if (task.feature === "coinfarm" && result.requested_rounds !== undefined) {
+    const completed = Number(result.completed_rounds) || 0;
+    const requested = Number(result.requested_rounds) || 0;
+    items.push({ label: "完成轮数", value: `${completed} / ${requested || "连续"}`, note: task.status === "cancelled" && completed < requested ? "提前结束" : "" });
+    items.push({ label: "金币收益", value: signedCoins(result.coins_gained), note: result.coin_balance_before != null && result.coin_balance_after != null ? `${formatCoins(result.coin_balance_before)} → ${formatCoins(result.coin_balance_after)}` : "游戏内实读", tone: "is-gold" });
+    items.push({ label: "平均每轮", value: elapsed && completed ? `${(elapsed / completed).toFixed(1)} 秒` : "—", note: "" });
+    items.push({ label: "总用时", value: formatElapsed(elapsed), note: `开始 ${formatTime(task.started_at || task.created_at, true)}` });
+    items.push({ label: "事件记录", value: `${total.toLocaleString("en-US")} 条`, note: "" });
+    items.push({ label: "执行结果", value: taskStatusLabel(task), note: result.stopped_by_user ? "已安全收尾" : "" });
+    return items;
+  }
+  items.push({ label: "当前状态", value: taskStatusLabel(task), note: task.current_step || "" });
+  items.push({ label: "开始时间", value: task.started_at || task.created_at ? formatTime(task.started_at || task.created_at, true) : "—", note: `创建于 ${formatTime(task.created_at, true)}` });
+  items.push({ label: "结束时间", value: task.finished_at ? formatTime(task.finished_at, true) : "进行中", note: "" });
+  items.push({ label: "总用时", value: formatElapsed(elapsed), note: "" });
+  items.push({ label: "事件记录", value: `${total.toLocaleString("en-US")} 条`, note: "" });
+  items.push({ label: "功能模块", value: featureDisplayName(task.feature), note: "" });
+  return items;
+}
+function renderActivityDetail(stickBottom = true, rewriteLog = true) {
+  if (!activityDom.body) return;
+  if (!activityDetail) {
+    showActivityEmpty("选择一条任务查看流水", "选择左侧任务查看事件记录。");
     return;
   }
-  const [stLabel, stClass] = TASK_STATUS[task.status] || [task.status, "badge-idle"];
-  dom.taskBadge.className = `task-badge ${stClass}`;
-  dom.taskBadge.textContent = active ? stLabel : (task.status === "succeeded" ? "已完成" : stLabel);
-  let summary = `<b style="color:#dce8d5;font-weight:600">${esc(taskTitle(task))}</b> · <span style="font-family:var(--num);font-size:10px;color:#779486">#${esc(task.id)}</span>`;
-  if (!active && task.finished_at && task.started_at) {
-    const elapsed = task.result && task.result.elapsed_seconds;
-    if (elapsed) summary += ` · 用时 ${Number(elapsed).toFixed(1)}s`;
+  const task = activityDetail.task;
+  activityDom.empty.hidden = true;
+  activityDom.body.hidden = false;
+  activityDom.kicker.textContent = `${featureDisplayName(task.feature)} · 任务编号`;
+  activityDom.title.textContent = taskTitle(task);
+  activityDom.id.textContent = `#${task.id}`;
+  activityDom.badge.className = `task-badge ${taskTone(task)}`;
+  activityDom.badge.textContent = taskStatusLabel(task);
+  if (task.error) {
+    activityDom.error.hidden = false;
+    activityDom.error.className = `task-error ${task.status === "failed" ? "is-failure" : "is-warning"}`;
+    activityDom.error.innerHTML = `${icon(task.status === "failed" ? "alert" : "shield")}<span>${esc(task.error)}</span>`;
+  } else {
+    activityDom.error.hidden = true;
+    activityDom.error.innerHTML = "";
   }
-  dom.taskSummary.innerHTML = summary;
-  const pct = Math.max(0, Math.min(100, Number(task.progress) || 0));
-  dom.progressBar.style.width = `${pct}%`;
-  dom.progressBar.className = `progress-fill ${task.status === "failed" || task.status === "cancelled" ? "is-failed" : task.status === "succeeded" ? "is-success" : ""}`;
-  dom.taskStep.textContent = task.current_step || stLabel;
-  dom.taskPercent.textContent = `${Math.round(pct)}%`;
-  const events = task.events || [];
-  dom.eventLog.innerHTML = events.map((e) => `<div class="event-item level-${esc(e.level || "info")}"><span class="event-time">${timeOnly(e.ts)}</span><span class="event-dot"></span><span>${esc(e.message)}</span></div>`).join("");
-  if (events.length) dom.eventLog.scrollTop = dom.eventLog.scrollHeight;
-  if (active) {
-    dom.btnCancel.hidden = false;
-    dom.btnCancel.disabled = active.status === "cancel_requested";
-    dom.btnCancel.textContent = active.status === "queued" ? "取消排队" : active.status === "cancel_requested" ? "正在等待安全停止点…" : "请求停止";
+  activityDom.stats.innerHTML = activityStatItems(task).map((x) => `<article class="task-stat ${x.tone || ""}"><span>${esc(x.label)}</span><strong>${esc(x.value)}</strong>${x.note ? `<small>${esc(x.note)}</small>` : ""}</article>`).join("");
+  const live = taskIsLive(task);
+  activityDom.cancel.hidden = !live;
+  activityDom.cancel.disabled = task.status === "cancel_requested";
+  activityDom.cancel.textContent = task.status === "queued" ? "取消排队" : task.status === "cancel_requested" ? "正在等待安全停止点…" : "停止任务";
+  activityDom.followLatest.hidden = !live;
+  if (rewriteLog) renderActivityLog(stickBottom);
+}
+function filteredActivityEvents() {
+  const events = activityDetail && activityDetail.events || [];
+  const q = activityLogQuery.trim().toLowerCase();
+  if (!q && !activityOnlyProblems) return events;
+  return events.filter((e) => {
+    const level = String(e.level || "info").toLowerCase();
+    if (activityOnlyProblems && !["warning", "warn", "error", "critical"].includes(level)) return false;
+    if (q && !`${e.message || ""} ${e.ts || ""} ${level}`.toLowerCase().includes(q)) return false;
+    return true;
+  });
+}
+function activityEventRow(e) {
+  const level = String(e.level || "info").toLowerCase();
+  const [label, cls] = ACTIVITY_LEVELS[level] || [level || "记录", "is-info"];
+  return `<div class="activity-log-row level-${esc(level)}" data-event-id="${esc(e.id)}">
+    <time class="activity-log-time" datetime="${esc(e.ts)}">${esc(formatTime(e.ts, true))}</time>
+    <span class="activity-log-level ${cls}"><i></i>${esc(label)}</span>
+    <span class="activity-log-message">${esc(e.message)}</span>
+  </div>`;
+}
+function activityLogFooter() {
+  if (!activityDetail) return;
+  const total = Number(activityDetail.total) || 0;
+  const showing = filteredActivityEvents().length;
+  activityDom.logCount.textContent = showing === total ? `共 ${total.toLocaleString("en-US")} 条 · 已全部显示` : `显示 ${showing.toLocaleString("en-US")} / 共 ${total.toLocaleString("en-US")} 条`;
+  activityDom.copyLog.disabled = showing === 0;
+}
+function renderActivityLog(stickBottom = false) {
+  if (!activityDetail || !activityDom.log) return;
+  const events = filteredActivityEvents();
+  activityDom.log.innerHTML = events.map(activityEventRow).join("");
+  activityDom.logEmpty.hidden = events.length > 0;
+  activityLogFooter();
+  activityDom.followLatest.classList.toggle("is-active", activityAutoFollow);
+  activityDom.followLatest.setAttribute("aria-pressed", String(activityAutoFollow));
+  activityDom.followLatest.textContent = activityAutoFollow ? "正在跟随最新" : "跟随最新";
+  const target = stickBottom && activityAutoFollow ? activityDom.log.scrollHeight : 0;
+  activityDom.log.scrollTop = target;
+}
+function appendActivityRows(events) {
+  if (!events.length || !activityDetail) return;
+  activityDom.log.insertAdjacentHTML("beforeend", events.map(activityEventRow).join(""));
+  activityDom.logEmpty.hidden = true;
+  activityLogFooter();
+  if (activityAutoFollow) activityDom.log.scrollTop = activityDom.log.scrollHeight;
+}
+async function openActivityTask(id) {
+  if (!id || !/^[a-f0-9]+$/.test(id)) return;
+  activityTaskId = id;
+  activityDetail = null;
+  activityDetailLoading = true;
+  activityAutoFollow = true;
+  renderActivityList();
+  showActivityEmpty("正在读取流水…", "正在载入事件记录。");
+  try {
+    const data = await api(`/api/tasks/${id}`);
+    if (activityTaskId !== id) return;
+    const events = data.task.events || [];
+    const task = { ...data.task };
+    delete task.events;
+    delete task.event_page;
+    activityDetail = { task, events, total: Number(data.task.event_count ?? events.length) };
+    activityDom.search.value = "";
+    activityDom.onlyProblems.checked = false;
+    activityLogQuery = "";
+    activityOnlyProblems = false;
+    renderActivityDetail(true, true);
+    activityListSignature = "";
+    renderActivityList();
+  } catch (err) {
+    if (activityTaskId === id) showActivityEmpty("流水读取失败", err.message || "请稍后重试。");
+    toast(err.message || "任务流水读取失败", "error");
+  } finally {
+    if (activityTaskId === id) activityDetailLoading = false;
   }
-  if (task.status === "failed" && task.error) {
-    dom.taskSummary.innerHTML += `<div style="margin-top:6px;color:#ffa59a;line-height:1.65">${esc(task.error)}</div>`;
+}
+async function loadActivityTasks() {
+  if (activityTasksLoading || !activityDom.view) return;
+  activityTasksLoading = true;
+  try {
+    const data = await api("/api/tasks?limit=500");
+    activityTasks = data.tasks || [];
+    const activeId = overview && overview.active_task ? overview.active_task.id : null;
+    if (activeId !== activityLastActiveId) {
+      if (activeId && activityTasks.some((t) => t.id === activeId)) pendingActivityTaskId = activeId;
+      activityLastActiveId = activeId;
+    }
+    let nextId = null;
+    if (pendingActivityTaskId && activityTasks.some((t) => t.id === pendingActivityTaskId)) nextId = pendingActivityTaskId;
+    if (!nextId && activityTaskId && activityTasks.some((t) => t.id === activityTaskId)) nextId = activityTaskId;
+    if (!nextId) nextId = activeId && activityTasks.some((t) => t.id === activeId) ? activeId : (activityTasks[0] && activityTasks[0].id || null);
+    pendingActivityTaskId = null;
+    activityTaskId = nextId;
+    renderActivityList();
+    if (nextId && (!activityDetail || activityDetail.task.id !== nextId)) await openActivityTask(nextId);
+  } catch (err) {
+    activityDom.list.innerHTML = `<div class="task-list-loading">任务记录读取失败：${esc(err.message || "请刷新重试")}</div>`;
+  } finally {
+    activityTasksLoading = false;
   }
-  const recent = (overview.tasks || []).filter((t) => t.id !== task.id).slice(0, 4);
-  dom.recentTasks.innerHTML = recent.map((t) => {
-    const label = TASK_STATUS[t.status] ? TASK_STATUS[t.status][0] : t.status;
-    return `<div class="recent-task r-${esc(t.status)}"><span class="r-dot"></span><span class="r-name">${esc(taskTitle(t))} · ${esc(label)}</span><span class="r-time">${formatTime(t.created_at)}</span></div>`;
-  }).join("");
+}
+async function ensureActivityLoaded() {
+  if (!activityDom.view || currentView !== "activity") return;
+  if (pendingActivityTaskId && activityTasks.some((t) => t.id === pendingActivityTaskId)) {
+    const id = pendingActivityTaskId;
+    pendingActivityTaskId = null;
+    await openActivityTask(id);
+    return;
+  }
+  if (!activityTasks.length && !activityTasksLoading) { await loadActivityTasks(); return; }
+  if (!activityDetail && !activityDetailLoading) await loadActivityTasks();
+}
+async function openActivityById(id) {
+  if (id) pendingActivityTaskId = id;
+  if (currentView !== "activity") setView("activity");
+  await ensureActivityLoaded();
+}
+async function pollActivityDetail() {
+  if (activityDetailLoading || !activityDetail || !taskIsLive(activityDetail.task)) return;
+  const id = activityDetail.task.id;
+  let lastId = activityDetail.events.length ? activityDetail.events[activityDetail.events.length - 1].id : 0;
+  const appended = [];
+  let latest = null;
+  for (let guard = 0; guard < 30; guard++) {
+    const data = await api(`/api/tasks/${id}?after_id=${lastId}&limit=1000`);
+    if (activityTaskId !== id || !activityDetail || activityDetail.task.id !== id) return;
+    latest = data.task;
+    const fresh = data.task.events || [];
+    if (fresh.length) {
+      appended.push(...fresh);
+      activityDetail.events.push(...fresh);
+      lastId = fresh[fresh.length - 1].id;
+    }
+    if (!data.task.event_page || !data.task.event_page.has_more) break;
+  }
+  if (!latest) return;
+  const wasLive = taskIsLive(activityDetail.task);
+  const task = { ...latest };
+  delete task.events;
+  delete task.event_page;
+  activityDetail.task = task;
+  activityDetail.total = Number(latest.event_count ?? activityDetail.events.length);
+  renderActivityDetail(true, false);
+  if (appended.length) {
+    if (!activityLogQuery.trim() && !activityOnlyProblems) appendActivityRows(appended);
+    else renderActivityLog(true);
+  }
+  if (wasLive && !taskIsLive(task)) {
+    activityListSignature = "";
+    await loadActivityTasks();
+  }
+}
+async function syncActivityLive() {
+  if (currentView !== "activity" || !activityDom.view) return;
+  if (!activityTasks.length) {
+    if (!activityTasksLoading) await loadActivityTasks();
+    return;
+  }
+  activityPollTick += 1;
+  if (activityPollTick % 3 === 0 && !activityTasksLoading) await loadActivityTasks();
+  else if (activityDetail && taskIsLive(activityDetail.task) && !activityDetailLoading) await pollActivityDetail();
+}
+function activityClipboardText() {
+  return filteredActivityEvents().map((e) => `[${formatTime(e.ts, true)}] [${(e.level || "info").toUpperCase()}] ${e.message}`).join("\r\n");
+}
+async function copyActivityLog() {
+  const text = activityClipboardText();
+  if (!text) { toast("当前筛选下没有可复制的日志。", "info"); return; }
+  try {
+    await navigator.clipboard.writeText(text);
+    toast(`已复制 ${filteredActivityEvents().length.toLocaleString("en-US")} 条日志。`, "success");
+  } catch (err) {
+    const area = document.createElement("textarea");
+    area.value = text; area.style.position = "fixed"; area.style.opacity = "0";
+    document.body.appendChild(area); area.select();
+    try { document.execCommand("copy"); toast("日志已复制到剪贴板。", "success"); }
+    catch (e) { toast("浏览器未允许写入剪贴板，请手动选择日志复制。", "error"); }
+    area.remove();
+  }
 }
 
 /* ───────────── 金币工坊：视图切换、运行读数和实况流水 ───────────── */
@@ -489,21 +850,52 @@ function formatElapsed(seconds) {
 }
 
 function setView(view, persist = true) {
-  const target = ["adventure", "signin", "friend_like"].includes(view) ? view : "coinfarm";
+  const target = ["adventure", "signin", "friend_like", "activity"].includes(view) ? view : "coinfarm";
   currentView = target;
   cfDom.view.hidden = target !== "coinfarm";
   if (signinDom.view) signinDom.view.hidden = target !== "signin";
   if (friendLikeDom.view) friendLikeDom.view.hidden = target !== "friend_like";
-  $$("[data-adventure-only]").forEach((el) => { el.hidden = target !== "adventure"; });
+  if (activityDom.view) activityDom.view.hidden = target !== "activity";
+  const adventureView = $("#adventureView");
+  if (adventureView) adventureView.hidden = target !== "adventure";
   dom.btnRefresh.hidden = target !== "adventure";
   $("#coinTopChip").hidden = target !== "coinfarm";
-  $$(".side-nav .nav-item[data-view]").forEach((btn) => btn.classList.toggle("is-active", btn.dataset.view === target));
-  cfDom.crumb.textContent = target === "coinfarm" ? "金币工坊" : target === "signin" ? "每日签到" : target === "friend_like" ? "好友点赞" : "植物探险";
+  $$(".side-nav .nav-item[data-view]").forEach((btn) => {
+    const active = btn.dataset.view === target;
+    btn.classList.toggle("is-active", active);
+    if (active && window.matchMedia("(max-width: 1040px)").matches) {
+      try { btn.scrollIntoView({ block: "nearest", inline: "nearest" }); } catch (err) { /* 旧浏览器忽略平滑滚动参数 */ }
+    }
+  });
+  cfDom.crumb.textContent = { coinfarm: "金币工坊", signin: "每日签到", friend_like: "好友点赞", adventure: "植物探险", activity: "执行流水" }[target];
   if (persist) {
     try { localStorage.setItem("pvz-console-view", target); } catch (err) { /* 本地存储不可用不影响功能 */ }
     try { history.replaceState(null, "", `#${target}`); } catch (err) { /* file URL 等场景忽略 */ }
   }
+  applyAdventureTab();
   if (overview) renderAll();
+  if (overview && target === "adventure") schedulePlantFit();
+  if (target === "activity") ensureActivityLoaded();
+}
+
+function applyAdventureTab() {
+  const onBoard = adventureTab !== "planner";
+  $$("[data-adv-board]").forEach((el) => { el.hidden = !onBoard; });
+  $$("[data-adv-planner]").forEach((el) => { el.hidden = onBoard; });
+  if (adventureTabBoard) {
+    adventureTabBoard.classList.toggle("is-active", onBoard);
+    adventureTabBoard.setAttribute("aria-selected", String(onBoard));
+  }
+  if (adventureTabPlanner) {
+    adventureTabPlanner.classList.toggle("is-active", !onBoard);
+    adventureTabPlanner.setAttribute("aria-selected", String(!onBoard));
+  }
+}
+
+function setAdventureTab(tab) {
+  adventureTab = tab === "planner" ? "planner" : "board";
+  applyAdventureTab();
+  if (adventureTab === "board") schedulePlantFit();
 }
 
 function renderSignin() {
@@ -515,32 +907,30 @@ function renderSignin() {
   const latest = info.latest_run || null;
   const today = info.today || "";
   signinDom.date.textContent = today ? today.slice(5).replace("-", "/") : "今日";
-  let title = "今日签到尚未执行", hint = "今天只保留签到机会，不会在接入时擅自点击。需要领取时点右侧按钮：程序只在右下角执行流水记录每一步与截图；遇到未知交互会停手，不猜广告或购买按钮。", state = "待执行", cls = "is-idle";
+  let title = "今日签到尚未执行", hint = "今日可领取一次。", state = "待执行", cls = "is-idle";
   let failedToday = false;
   if (running) {
-    title = "正在自适应识别签到界面…";
-    hint = "已记录：定位签到入口 → 打开面板 → 识别今日高亮框与绿勾 → 必要时点今日格/安全关闭奖励层。请看右侧执行流水，任何未知按钮都不会盲点。";
+    title = "正在执行每日签到…";
+    hint = "正在识别签到入口与今日绿勾。";
     state = active.status === "cancel_requested" ? "正在收尾" : "执行中"; cls = "is-run";
   } else if (info.today_done) {
     const st = latest && latest.local_date === today ? latest.status : "verified";
     if (st === "uncertain") {
-      title = "今日已发出签到动作，等待人工确认";
-      hint = "程序已点过入口或今日格，但没有明确读到绿勾/红点消失，可能遇到了新的领取交互。全过程截图已保存；为免重复消耗今日机会，今天不再自动点击。请查看游戏奖励是否到账。";
+      title = "签到结果待确认";
+      hint = "已发出签到动作，未确认结果；今日不再重复点击。";
       state = "待确认"; cls = "is-warn";
     } else if (st === "already_verified") {
-      title = "今日此前已签到"; hint = "识别到今日格已有绿勾，本次没有重复领取，也不会再消耗今日机会。"; state = "已确认"; cls = "is-done";
+      title = "今日此前已签到"; hint = "今日已完成，无需重复领取。"; state = "已确认"; cls = "is-done";
     } else {
       title = latest && latest.claimed ? "今日签到已领取" : "今日签到已完成";
-      hint = latest && latest.claimed ? "本次已实际完成领取，并在画面上确认了今日完成标志。同日幂等保护已生效，再点也不会重复操作。" : "已确认今日签到完成。同日幂等保护生效，不会重复领取。"; state = "已完成"; cls = "is-done";
+      hint = "今日已完成。"; state = "已完成"; cls = "is-done";
     }
   } else {
     failedToday = !!(latest && latest.local_date === today && latest.status === "failed");
     if (failedToday) {
-      title = "上次签到尝试未完成，今日机会仍保留";
-      hint = `上次未能确认：${latest.error || latest.verification || "画面不满足安全条件"}。未发出领取动作时可以安全重试；若实际游戏已领，面板绿勾会被识别为“此前已签到”。`;
+      title = "上次签到未完成";
+      hint = `未确认领取：${latest.error || latest.verification || "画面条件不满足"}。可重试。`;
       state = "上次失败 · 可重试"; cls = "is-warn";
-    } else if (!latest) {
-      hint = "今天只做了只读主页观察，没有消费签到机会。首次自动领取尚未实机验证：点按钮后会在右侧逐帧记录全过程；成功读到今日绿勾或提醒消失才记完成，未知界面会停手留证。";
     }
   }
   if (busy && !running) { state = "设备任务占用中"; cls = "is-idle"; }
@@ -555,7 +945,7 @@ function renderSignin() {
   signinDom.history.innerHTML = records.length ? records.map((r) => {
     const claimed = r.claimed ? "本次实际领取" : (r.status === "already_verified" ? "未重复领取" : "未记为已领取");
     return `<div class="signin-run"><div class="signin-run-top"><b>${esc(r.local_date || "—")} · ${esc(labels[r.status] || r.status)}</b><span>${esc(claimed)}</span></div><small>#${esc(r.task_id)} · ${esc(formatTime(r.finished_at || r.started_at, true))} · ${esc(r.verification || "pending")}${(r.data && r.data.evidence && r.data.evidence.length) ? ` · 留证 ${r.data.evidence.length} 张` : ""}</small></div>`;
-  }).join("") : `<p class="signin-empty">还没有签到运行记录。点击「执行每日签到」后，每一步识别、点击和留证都会记入这里。</p>`;
+  }).join("") : `<p class="signin-empty">暂无记录</p>`;
 }
 
 function renderFriendLike() {
@@ -568,37 +958,36 @@ function renderFriendLike() {
   const today = info.today || "";
   friendLikeDom.seal.textContent = today ? today.slice(5).replace("-", "/") : "今日";
   let title = "今日好友点赞尚未执行";
-  let hint = "点击执行后：确认稳定主页 → 打开日常 → 点好友 → 识别一键点赞按钮。可点时只点一次；已经变灰则不重复点，最后关闭好友面板并确认回到主界面。";
+  let hint = "可点时点赞一次，已点赞则跳过。";
   let state = "待执行", cls = "is-idle", failedToday = false;
   if (running) {
     title = "正在执行好友点赞…";
-    hint = "实时模板定位日常/好友入口；读取一键点赞按钮的金色像素，点击后等待按钮变灰作为成功证据，再关闭面板并连续确认稳定主页。详细进度见右侧实况/执行流水。";
+    hint = "正在识别一键点赞按钮。";
     state = active.status === "cancel_requested" ? "等待安全收尾" : "执行中"; cls = "is-run";
   } else if (info.today_done) {
     const todayRun = (info.history || []).find((r) => r.local_date === today && ["verified_liked", "already_liked", "uncertain"].includes(r.status));
     if (todayRun && todayRun.status === "uncertain") {
-      title = "今日已发出一键点赞点击，结果待人工确认";
-      hint = `已发出点击但未能确认按钮变灰：${todayRun.error || "画面证据不足"}。已尝试安全收尾；为防重复，今天不再自动重点。请查看游戏好友爱心是否变灰及点赞记录。`;
+      title = "好友点赞结果待确认";
+      hint = `已发出点击但未确认变灰：${todayRun.error || "画面证据不足"}。今日不再重复点击。`;
       state = "待确认"; cls = "is-warn";
     } else if (todayRun && todayRun.status === "already_liked") {
-      title = "今日此前已点赞，未重复点击";
-      hint = "打开好友面板时【一键点赞】已为灰色（金色像素低于阈值），说明今天已经点过或当前不可再点；本次没有点该按钮。";
+      title = "今日此前已点赞";
+      hint = "按钮已灰，未重复点击。";
       state = "已处理"; cls = "is-done";
     } else if (todayRun && todayRun.status === "verified_liked") {
       const checkedHome = todayRun.data && todayRun.data.home_verified;
       const v = todayRun.data && todayRun.data.verification_data || {};
-      title = checkedHome === false ? "今日点赞已生效，但未确认回到主页" : "今日好友点赞已完成";
-      hint = checkedHome === false ? "按钮变灰已确认点赞生效，但收尾未确认稳定主页；已保留截图，请查看最后画面，不会盲按返回键。" :
-        `按钮由金色变灰已确认点赞生效${v.gold_before != null ? `（金色像素 ${v.gold_before} → ${v.gold_after}）` : ""}；已关闭好友面板并确认回到稳定主页。同日不会重复点击。`;
+      title = checkedHome === false ? "已点赞，收尾待确认" : "今日好友点赞已完成";
+      hint = checkedHome === false ? "已确认按钮变灰，但未确认回到主页。" : "已点赞并返回主页。";
       state = checkedHome === false ? "已点赞 · 收尾待确认" : "已完成"; cls = checkedHome === false ? "is-warn" : "is-done";
     } else {
-      title = "今日好友点赞已处理"; hint = "同日幂等保护生效，不会重复点击。"; state = "已完成"; cls = "is-done";
+      title = "今日好友点赞已处理"; hint = "今日已完成。"; state = "已完成"; cls = "is-done";
     }
   } else {
     failedToday = !!(latest && latest.local_date === today && latest.status === "failed");
     if (failedToday) {
-      title = "上次尝试未完成，今日点赞机会仍保留";
-      hint = `上次未确认成功：${latest.error || latest.verification || "画面不满足安全条件"}。未发出点赞点击时可以重试；若实际已点，重试时会识别到灰色按钮并跳过。`;
+      title = "上次好友点赞未完成";
+      hint = `未确认成功：${latest.error || latest.verification || "画面条件不满足"}。可重试。`;
       state = "上次失败 · 可重试"; cls = "is-warn";
     }
   }
@@ -616,7 +1005,7 @@ function renderFriendLike() {
     const ev = r.data && r.data.evidence ? r.data.evidence.length : 0;
     const home = r.data && r.data.home_verified ? " · 已确认回主页" : (["verified_liked", "already_liked"].includes(r.status) ? " · 回主页未确认" : "");
     return `<div class="signin-run"><div class="signin-run-top"><b>${esc(r.local_date || "—")} · ${esc(labels[r.status] || r.status)}</b><span>${esc(result)}</span></div><small>#${esc(r.task_id)} · ${esc(formatTime(r.finished_at || r.started_at, true))} · ${esc(r.verification || "pending")}${ev ? ` · 留证 ${ev} 张` : ""}${home}</small></div>`;
-  }).join("") : `<p class="signin-empty">还没有好友点赞运行记录。点击「执行好友点赞」后，入口定位、金色/灰色判别、点击前后截图与回主页结果都会记入这里。</p>`;
+  }).join("") : `<p class="signin-empty">暂无记录</p>`;
 }
 
 function renderCoinfarm() {
@@ -647,18 +1036,16 @@ function renderCoinfarm() {
   const balance = shown && shown.coin_balance_after != null ? shown.coin_balance_after : null;
   cfDom.balance.textContent = formatCoins(balance);
   cfDom.topBalance.textContent = formatCoins(balance);
-  cfDom.balanceNote.textContent = balance == null ? "等待实机读数" : (activeCoin ? "上一轮结束余额" : "游戏内读数 · 金币余额");
+  cfDom.balanceNote.textContent = balance == null ? "暂无读数" : (activeCoin ? "上一轮余额" : "游戏内实读");
   const gain = shown && shown.coins_gained != null ? shown.coins_gained : null;
   cfDom.lastGain.textContent = signedCoins(gain);
-  cfDom.lastGainNote.textContent = shown && shown.rounds_completed
-    ? `最近运行 ${shown.rounds_completed} 轮 · 右下角金币读数`
-    : "完成一轮后更新";
+  cfDom.lastGainNote.textContent = shown && shown.rounds_completed ? `最近 ${shown.rounds_completed} 轮` : "暂无记录";
   cfDom.totalRounds.innerHTML = `${shown ? Number(shown.rounds_completed) || 0 : 0} <em>轮</em>`;
   if (shown) {
     const st = RUN_STATUS[shown.status] || [shown.status];
     cfDom.lastRunNote.textContent = `${st[0]} · ${formatTime(shown.finished_at || shown.started_at, true)}`;
   } else {
-    cfDom.lastRunNote.textContent = "尚无运行记录";
+    cfDom.lastRunNote.textContent = "暂无记录";
   }
 
   $$(".cf-round[data-rounds]", cfDom.rounds).forEach((btn) => {
@@ -695,7 +1082,20 @@ function renderCoinfarm() {
       <td class="cf-gain">${esc(signedCoins(r.coins_gained))}</td>
       <td class="cf-balance">${esc(formatCoins(r.coin_balance_after))}</td>
     </tr>`;
-  }).join("") : `<tr><td colspan="6" class="cf-empty-row">还没有运行记录，选择轮数后开始第一轮金币之旅。</td></tr>`;
+  }).join("") : `<tr><td colspan="6" class="cf-empty-row">暂无运行记录</td></tr>`;
+}
+
+function paintCoinfarmLog(task, events) {
+  // 实时面板只渲染最近 300 条，避免长任务把页面拖慢；完整记录在独立执行流水里。
+  const tail = (events || []).slice(-300);
+  cfDom.log.innerHTML = tail.map((e) => `<div class="event-item level-${esc(e.level || "info")}"><span class="event-time">${timeOnly(e.ts)}</span><span class="event-dot"></span><span>${esc(e.message)}</span></div>`).join("");
+  if (tail.length) cfDom.log.scrollTop = cfDom.log.scrollHeight;
+  const total = Number(task && task.event_count != null ? task.event_count : (events || []).length);
+  if (cfDom.eventCount) {
+    cfDom.eventCount.textContent = total > tail.length
+      ? `最近 ${tail.length} 条 / 共 ${total.toLocaleString("en-US")} 条`
+      : (total ? `共 ${total.toLocaleString("en-US")} 条 · 已完整显示` : "暂无日志");
+  }
 }
 
 function renderCoinfarmTask() {
@@ -713,11 +1113,10 @@ function renderCoinfarmTask() {
     cfDom.summary.innerHTML = `<b style="color:#dce8d5;font-weight:600">${esc(taskTitle(t))}</b> · <span style="font-family:var(--num);font-size:10px;color:#779486">#${esc(t.id)}</span>`;
     cfDom.bar.style.width = `${pct}%`;
     cfDom.bar.className = `progress-fill ${failed ? "is-failed" : succeeded ? "is-success" : ""}`;
-    cfDom.step.textContent = isActive ? (t.current_step || lab) : succeeded ? "已确认稳定主界面 · 现在可以开始后续任务" : failed ? "启动 / 接管未完成" : (t.current_step || lab);
+    cfDom.step.textContent = isActive ? (t.current_step || lab) : succeeded ? "已到主界面" : failed ? "启动失败" : (t.current_step || lab);
     cfDom.percent.textContent = `${Math.round(pct)}%`;
     const events = t.events || [];
-    cfDom.log.innerHTML = events.map((e) => `<div class="event-item level-${esc(e.level || "info")}"><span class="event-time">${timeOnly(e.ts)}</span><span class="event-dot"></span><span>${esc(e.message)}</span></div>`).join("");
-    if (events.length) cfDom.log.scrollTop = cfDom.log.scrollHeight;
+    paintCoinfarmLog(t, events);
     if (failed && t.error) cfDom.summary.innerHTML += `<div style="margin-top:6px;color:#ffa59a;line-height:1.65">${esc(t.error)}</div>`;
     cfDom.cancel.hidden = true;
   };
@@ -742,9 +1141,9 @@ function renderCoinfarmTask() {
     cfDom.percent.textContent = "0%";
     cfDom.cancel.hidden = true;
     cfDom.summary.textContent = latest
-      ? `上一轮：${(RUN_STATUS[latest.status] || [latest.status])[0]} · 完成 ${Number(latest.rounds_completed) || 0} 轮。选择次数后可开始新任务。`
-      : "等待任务。开始后，这里会实时滚动种植、强化掉落、金币读数与暂停重开日志。";
-    cfDom.log.innerHTML = "";
+      ? `上一轮 ${(RUN_STATUS[latest.status] || [latest.status])[0]} · ${Number(latest.rounds_completed) || 0} 轮`
+      : "暂无运行记录";
+    paintCoinfarmLog(null, []);
   };
   if (!activeCoin) {
     // 刚结束时保留最后一次金币任务的完整日志；其他任务运行时也不混入探险流水。
@@ -761,8 +1160,7 @@ function renderCoinfarmTask() {
       cfDom.step.textContent = safeStopped ? "已在本轮稳定点暂停并返回功夫世界地图" : (t.current_step || lab);
       cfDom.percent.textContent = `${Math.round(pct)}%`;
       const events = t.events || [];
-      cfDom.log.innerHTML = events.map((e) => `<div class="event-item level-${esc(e.level || "info")}"><span class="event-time">${timeOnly(e.ts)}</span><span class="event-dot"></span><span>${esc(e.message)}</span></div>`).join("");
-      if (events.length) cfDom.log.scrollTop = cfDom.log.scrollHeight;
+      paintCoinfarmLog(t, events);
       if (t.status === "failed" && t.error) cfDom.summary.innerHTML += `<div style="margin-top:6px;color:#ffa59a;line-height:1.65">${esc(t.error)}</div>`;
       cfDom.cancel.hidden = true;
       return;
@@ -781,8 +1179,7 @@ function renderCoinfarmTask() {
   cfDom.step.textContent = t.current_step || lab;
   cfDom.percent.textContent = `${Math.round(pct)}%`;
   const events = t.events || [];
-  cfDom.log.innerHTML = events.map((e) => `<div class="event-item level-${esc(e.level || "info")}"><span class="event-time">${timeOnly(e.ts)}</span><span class="event-dot"></span><span>${esc(e.message)}</span></div>`).join("");
-  if (events.length) cfDom.log.scrollTop = cfDom.log.scrollHeight;
+  paintCoinfarmLog(t, events);
   cfDom.cancel.hidden = false;
   cfDom.cancel.disabled = t.status === "cancel_requested";
   cfDom.cancel.textContent = t.status === "cancel_requested" ? "正在等待本轮安全停止点…" : "完成本轮后安全停止";
@@ -807,56 +1204,37 @@ function renderClaim() {
   const due = info.due_candidates || [];
   const upcoming = info.upcoming || [];
   const fallback = !!info.fallback_required;
-  let badge = "正在计算…", cls = "is-wait", hint = "";
+  let badge = "暂无到期", cls = "is-wait";
   if (running) {
-    badge = active.status === "cancel_requested" ? "正在安全收尾…" : "领取执行中…";
+    badge = active.status === "cancel_requested" ? "收尾中" : "领取中";
     cls = "is-scan";
-    hint = "先按本地时间账本缩小范围；只访问预测命中的位置。奖励面板中只点紫色【完成探险】，不点广告翻倍。";
   } else if (fallback) {
-    badge = "需要先遍历复核";
-    cls = "is-scan";
-    hint = `发现无法确认由本系统启动的探险（${esc((info.fallback_reasons || []).join("；"))}）。点击后将先回退全量只读扫描，以屏幕真实状态为准再领取。`;
+    badge = "需先扫描"; cls = "is-scan";
   } else if (due.length) {
-    badge = `预测 ${due.length} 项可能可领`;
-    cls = "is-due";
-    hint = `按本地记录的<strong>启动时间 + 探险时长</strong>计算，以下项目已到期。只定位这些命中位置，不遍历其余40项。`;
+    badge = `${due.length} 项可领取`; cls = "is-due";
   } else if (upcoming.length) {
-    badge = "暂无到期奖励";
-    cls = "is-wait";
-    const n = upcoming[0];
-    hint = `历史记录都在本系统内，计时可信。下一项 <strong>${esc(n.title)}</strong> 预计还需 <strong>${esc(formatWait(n.seconds_remaining))}</strong>，当前无需遍历或点击。`;
-  } else {
-    badge = "没有进行中的探险";
-    cls = "is-wait";
-    hint = "本地记录中没有探险中或已完成待领取的项目。若刚在系统外出发/完成，下一次全量扫描会校准。";
+    badge = `下一项 ${formatWait(upcoming[0].seconds_remaining)}`;
   }
   const latest = info.latest_run;
-  if (!running && latest && latest.status !== "running") {
-    const parts = [];
-    if (Number(latest.claimed_count)) parts.push(`真实领取 ${latest.claimed_count} 项`);
-    if (Number(latest.reconciled_count)) parts.push(`已外部领取对账 ${latest.reconciled_count} 项`);
-    if (parts.length) hint += ` <span style="color:#78d6ad">上次：${esc(parts.join("，"))}。</span>`;
-  }
   claimDom.badge.className = `claim-badge ${cls}`;
   claimDom.badge.textContent = badge;
-  claimDom.hint.innerHTML = hint;
   const chips = [];
   for (const r of due) {
-    const when = r.status === "completed" ? "已完成待领取" : "预计已完成";
+    const when = r.status === "completed" ? "待领取" : "已到期";
     chips.push(`<span class="claim-chip is-due">${icon("gift")}<b>${esc(r.item_id)} ${esc(r.title)}</b><em>${when}</em></span>`);
   }
   for (const r of upcoming.slice(0, 2)) {
-    chips.push(`<span class="claim-chip is-wait"><b>${esc(r.item_id)} ${esc(r.title)}</b><em>还需${esc(formatWait(r.seconds_remaining))}</em></span>`);
+    chips.push(`<span class="claim-chip is-wait"><b>${esc(r.item_id)} ${esc(r.title)}</b><em>${esc(formatWait(r.seconds_remaining))}</em></span>`);
   }
   if (latest && !running && Number(latest.reconciled_count)) {
     const recIds = (latest.data && latest.data.reconciled_ids) || [];
-    for (const id of recIds) chips.push(`<span class="claim-chip is-recon"><b>${esc(id)}</b><em>屏幕已可开始 · 已对账</em></span>`);
+    for (const id of recIds) chips.push(`<span class="claim-chip is-recon"><b>${esc(id)}</b><em>已对账</em></span>`);
   }
   claimDom.candidates.innerHTML = chips.join("");
   claimDom.button.disabled = busy;
   claimDom.button.classList.toggle("is-busy", running);
-  claimDom.label.textContent = running ? "正在领取…" : busy ? "设备任务占用中…" : fallback ? "扫描并领取已完成" : "一键领取已完成";
-  claimDom.note.textContent = fallback ? "来源未知 · 先全量扫描复核" : "按时间预测快速定位 · 直接完成 · 不看广告";
+  claimDom.button.title = fallback ? "先全量扫描复核，再直接领取，不看广告" : "直接领取已完成奖励，不看广告";
+  claimDom.label.textContent = running ? "领取中…" : busy ? "任务占用中…" : fallback ? "扫描并领取" : "一键领取已完成";
 }
 
 function plannerItemMeta(id) {
@@ -946,13 +1324,13 @@ function renderPlannerPicker() {
   const shown = filtered.slice(start, start + PLANNER_PAGE_SIZE);
   const selected = plannerSelectedItemId ? plannerItemMeta(plannerSelectedItemId) : null;
   plannerDom.pickerContext.textContent = plannerMode === "template"
-    ? "正在编辑每日模板：全部植物都可预配置（包括今日耗尽/探险中的）；保存后可反复套用。"
-    : "正在为今日计划选择植物：显示图标、关卡、时长、剩余次数与当前状态，每页8项。";
-  plannerDom.pickerSummary.innerHTML = `当前筛选 <b>${filtered.length}</b> / ${all.length} 项 · 每页 ${PLANNER_PAGE_SIZE} 项` + (selected ? ` · 已选 <b>#${pad2(selected.ordinal)} ${esc(selected.name)}</b>（${esc(plannerOptionLabel(selected))}）` : "");
+    ? `模板：${plannerTemplateDraft && plannerTemplateDraft.name || "未命名"}`
+    : "今日计划";
+  plannerDom.pickerSummary.innerHTML = `共 <b>${filtered.length}</b> 项` + (selected ? ` · 已选 <b>#${pad2(selected.ordinal)} ${esc(selected.name)}</b>` : "");
   plannerDom.pickerGrid.innerHTML = shown.map((it) => plannerPickCardHtml(it, it.id === plannerSelectedItemId)).join("");
   plannerDom.pickerGrid.hidden = !shown.length;
   plannerDom.pickerEmpty.hidden = !!shown.length;
-  plannerDom.pickerPageInfo.textContent = filtered.length ? `第 ${plannerPicker.page} / ${pages} 页 · 显示 ${start + 1}–${start + shown.length} / 共 ${filtered.length} 项` : "第 1 / 1 页 · 没有匹配项";
+  plannerDom.pickerPageInfo.textContent = filtered.length ? `第 ${plannerPicker.page} / ${pages} 页 · ${start + 1}–${start + shown.length} / ${filtered.length} 项` : "没有匹配项";
   plannerDom.pickerPages.innerHTML = Array.from({ length: pages }, (_, i) => `<button type="button" class="planner-page-btn ${plannerPicker.page === i + 1 ? "is-active" : ""}" data-picker-page="${i + 1}" aria-label="第${i + 1}页" aria-current="${plannerPicker.page === i + 1 ? "page" : "false"}">${i + 1}</button>`).join("");
   plannerDom.pickerPrev.disabled = plannerPicker.page <= 1;
   plannerDom.pickerNext.disabled = plannerPicker.page >= pages;
@@ -1124,7 +1502,7 @@ function renderPlanner() {
   if (plannerDom.picker && !plannerDom.picker.hidden) renderPlannerPicker();
   if (plannerDom.dataNote) {
     const sync = adv.last_sync || {};
-    plannerDom.dataNote.textContent = sync.at ? `规划列表已同步探险状态 · ${formatTime(sync.at, true)}` : "规划列表等待首次探险状态同步";
+    plannerDom.dataNote.textContent = sync.at ? `状态同步 ${formatTime(sync.at, true)}` : "等待状态同步";
   }
   const labels = { planning: ["待启动", "is-idle"], active: ["运行中", "is-active"], paused: ["已暂停派发", "is-warn"],
     needs_attention: ["需处理", "is-warn"], completed: ["已完成", "is-good"], cancelled: ["已取消", "is-idle"] };
@@ -1150,16 +1528,16 @@ function renderPlanner() {
   const phases = { idle: "空闲", queued: "已排入设备任务", running: "正在执行自动周期", waiting: "等待下一到期时间",
     waiting_retry: "到期未完成，准备重查", preempt_requested: "等待金币安全暂停", paused: "已暂停派发", completed: "计划全部完成", needs_attention: "需人工处理" };
   const phaseText = phases[state.phase] || "等待指令";
-  plannerDom.scheduler.textContent = `调度器：${phaseText}` + (state.next_wake_at ? ` · 下次 ${formatTime(state.next_wake_at, true)}` : "");
+  plannerDom.scheduler.textContent = phaseText + (state.next_wake_at ? ` · ${formatTime(state.next_wake_at, true)}` : "");
   const actionsEl = plannerDom.start.closest(".planner-actions");
   const runsEl = plannerDom.runs.closest(".planner-runs");
   if (isTemplate) {
     renderPlannerTemplateEditor(info);
     const draft = plannerTemplateDraft;
-    plannerDom.modeNote.textContent = draft.id ? `正在编辑每日模板：${draft.name || "未命名"} · 保存后不影响其它模板或今日计划` : "正在编辑新每日模板 · 配置后保存，以后每天可一键套用";
+    plannerDom.modeNote.textContent = draft.id ? draft.name || "未命名模板" : "新模板";
     plannerDom.modeNote.classList.add("is-template");
-    plannerDom.power.textContent = "模板模式：不会启动/暂停/关机；今日调度保持原样";
-    plannerDom.next.textContent = "📋 在模板模式里配置每日常用步骤、次数/优先级/补位和四个开关；保存模板后回到“套用并启动今日”。当前今日计划不会被这里的操作改变。";
+    plannerDom.power.textContent = "";
+    plannerDom.next.textContent = "模板不影响今日计划。";
     const steps = draft.steps || [];
     plannerDom.steps.innerHTML = steps.length ? steps.map((s, i) => {
       const meta = plannerItemMeta(s.item_id);
@@ -1170,28 +1548,27 @@ function renderPlanner() {
         <span class="planner-step-state">模板</span>
         <span class="planner-step-btns"><button type="button" data-planner-move="up" data-step-id="${i}" ${i <= 0 ? "disabled" : ""} title="上移">↑</button><button type="button" data-planner-move="down" data-step-id="${i}" ${i >= steps.length - 1 ? "disabled" : ""} title="下移">↓</button><button type="button" data-planner-delete="${i}" title="从模板移除这一份">×</button></span>
       </div>`;
-    }).join("") : `<p class="planner-empty">这个模板还没有步骤。通过上方“目标植物”打开分页图鉴（含图标、关卡、时长、剩余次数和状态），选好次数/优先级后点“加入队列”。也可点“从今日计划复制”。</p>`;
+    }).join("") : `<p class="planner-empty">暂无步骤</p>`;
     actionsEl.hidden = true;
     runsEl.hidden = true;
     return;
   }
   plannerDom.modeNote.textContent = plan && plan.settings && plan.settings.template_name
-    ? `正在编辑：今日计划 · 来自模板「${plan.settings.template_name}」${plan.settings.template_applied_at ? `（${formatTime(plan.settings.template_applied_at, true)}套用）` : ""}`
-    : "正在编辑：今日计划（只影响今天）";
+    ? `模板：${plan.settings.template_name}` : "今日计划";
   plannerDom.modeNote.classList.remove("is-template");
   actionsEl.hidden = false;
   runsEl.hidden = false;
-  plannerDom.power.textContent = info.sleep_guard_active ? "Windows空闲防睡眠：已开启（允许关显示器）" : "待命：不阻止系统睡眠";
+  plannerDom.power.textContent = info.sleep_guard_active ? "防睡眠已开启" : "";
   if (plan && plan.status === "needs_attention") {
-    plannerDom.next.textContent = `⚠ 需处理：${settings.last_error || "自动周期未完成"}。已出发的探险仍在游戏里；核对后用“恢复计划”重新对账。`;
+    plannerDom.next.textContent = `需处理：${settings.last_error || "自动周期未完成"}`;
   } else if (plan && ["active", "paused"].includes(plan.status) && state.next_wake_at) {
-    plannerDom.next.textContent = `⏰ 预计下一次自动操作：${formatTime(state.next_wake_at, true)}（${phaseText}）。计划期间只需保持控制台运行和电脑可运行，MuMu/游戏可关闭。`;
+    plannerDom.next.textContent = `下次操作：${formatTime(state.next_wake_at, true)} · ${phaseText}`;
   } else if (plan && plan.status === "completed") {
-    plannerDom.next.textContent = "✅ 这个计划已全部执行并领取完毕。可以继续添加步骤创建新计划。";
+    plannerDom.next.textContent = "计划已完成。";
   } else if (plan && plan.status === "cancelled") {
-    plannerDom.next.textContent = "计划已取消；已经出发的探险不会撤销，仍可在游戏/手动扫描中处理。";
+    plannerDom.next.textContent = "计划已取消。";
   } else {
-    plannerDom.next.textContent = `添加目标并点击“开始自动计划”：会立即领取已完成、按空闲小队派发，然后关闭MuMu等下一次到期。${plan && plan.status === "planning" && plan.steps && plan.steps.length ? ` 当前草稿共${plan.steps.length}步。` : ""}`;
+    plannerDom.next.textContent = plan && plan.status === "planning" && plan.steps && plan.steps.length ? `草稿 ${plan.steps.length} 步` : "暂无计划";
   }
   const steps = plan && plan.steps || [];
   const planned = steps.filter((s) => s.state === "planned");
@@ -1207,7 +1584,7 @@ function renderPlanner() {
       <span class="planner-step-state">${esc(ss[0])}</span>
       <span class="planner-step-btns"><button type="button" data-planner-move="up" data-step-id="${s.id}" ${!editable || pi <= 0 ? "disabled" : ""} title="上移">↑</button><button type="button" data-planner-move="down" data-step-id="${s.id}" ${!editable || pi >= planned.length - 1 ? "disabled" : ""} title="下移">↓</button><button type="button" data-planner-delete="${s.id}" ${!editable ? "disabled" : ""} title="移除待命步骤">×</button></span>
     </div>`;
-  }).join("") : `<p class="planner-empty">还没有步骤。点上方“目标植物”打开分页图鉴，挑选植物并设置次数/优先级后加入队列；或到“每日模板”一键套用常用配置。</p>`;
+  }).join("") : `<p class="planner-empty">暂无步骤</p>`;
   const runLabels = { starting: "准备中", exploring: "探险中", due: "到期待领取", claiming: "领取中", claimed: "已领取", reconciled: "已对账关闭", failed: "失败", cancelled: "已取消" };
   const runs = info.recent_runs || [];
   plannerDom.runs.innerHTML = runs.length ? runs.slice(0, 12).map((r) => `<span class="planner-run-chip is-${esc(r.status)}"><b>${esc(plannerItemMeta(r.item_id).name)}</b>${esc(runLabels[r.status] || r.status)} · ${esc(formatTime(r.claimed_at || r.finished_at || r.due_at, true))}${r.source === "adopted_local_estimate" ? " · 历史接管" : ""}</span>`).join("") : `<span class="planner-empty">暂无运行记录</span>`;
@@ -1246,13 +1623,13 @@ function renderAll() {
   dom.worldFilter.value = currentWorld;
   renderWorlds(false);
   renderSelection();
-  renderTask();
   renderCoinfarm();
   renderCoinfarmTask();
   renderClaim();
   renderPlanner();
   renderSignin();
   renderFriendLike();
+  if (activityTasks.length) renderActivityList();
 }
 
 async function refreshData(silent = true) {
@@ -1284,6 +1661,7 @@ async function refreshData(silent = true) {
       }
     }
     renderAll();
+    if (currentView === "activity") await syncActivityLive();
   } catch (err) {
     setOnline(false);
     if (!silent) toast(err.message, "error");
@@ -1317,7 +1695,7 @@ async function submitTask(path, body, successMessage) {
 
 async function requestScan() {
   if (!overview || overview.active_task) return;
-  await submitTask("/api/adventures/refresh", {}, "已开始只读扫描；右侧流水会实时显示每个页签。");
+  await submitTask("/api/adventures/refresh", {}, "已开始只读扫描；每个页签的进度会实时写入执行流水。");
 }
 
 async function requestClaim() {
@@ -1358,7 +1736,7 @@ async function requestCancel() {
   const id = overview.active_task.id;
   try {
     await api(`/api/tasks/${id}/cancel`, { method: "POST", body: "{}" });
-    toast("已发送停止请求；当前原子步骤结束后停下，不会自动回滚已启动的探险。", "info");
+    toast("已发送停止请求；当前原子步骤结束后停下，已完成的动作不会回滚。", "info");
     await refreshData(false);
   } catch (err) { toast(err.message, "error"); }
 }
@@ -1409,10 +1787,62 @@ function bindEvents() {
   dom.btnRefresh.addEventListener("click", requestScan);
   dom.btnOpenGame.addEventListener("click", () => {
     if (overview && overview.active_task) return;
-    submitTask("/api/system/open-game", {}, "已提交启动 / 接管游戏：正在检查并恢复到稳定主界面，进度显示在右侧实况区域。");
+    submitTask("/api/system/open-game", {}, "已提交启动 / 接管游戏：正在检查并恢复到稳定主界面，进度可在执行流水查看。");
   });
   dom.btnStart.addEventListener("click", requestStart);
-  dom.btnCancel.addEventListener("click", requestCancel);
+  adventureTabBoard = $("#advTabBoard");
+  adventureTabPlanner = $("#advTabPlanner");
+  if (adventureTabBoard) adventureTabBoard.addEventListener("click", () => setAdventureTab("board"));
+  if (adventureTabPlanner) adventureTabPlanner.addEventListener("click", () => setAdventureTab("planner"));
+  const openCurrentActivity = () => openActivityById((overview && overview.active_task && overview.active_task.id) || (lastTaskView && lastTaskView.id) || null);
+  const advOpenActivity = $("#advOpenActivity");
+  if (advOpenActivity) advOpenActivity.addEventListener("click", openCurrentActivity);
+  if (cfDom.openActivity) cfDom.openActivity.addEventListener("click", openCurrentActivity);
+  if (activityDom.reload) activityDom.reload.addEventListener("click", async () => {
+    activityListSignature = "";
+    await loadActivityTasks();
+    if (currentView === "activity" && !activityDetail) ensureActivityLoaded();
+  });
+  if (activityDom.filters) activityDom.filters.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-activity-feature]");
+    if (!btn) return;
+    activityFeature = btn.dataset.activityFeature || "all";
+    renderActivityList();
+  });
+  if (activityDom.list) activityDom.list.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-activity-task]");
+    if (btn) openActivityTask(btn.dataset.activityTask);
+  });
+  if (activityDom.search) activityDom.search.addEventListener("input", () => {
+    activityLogQuery = activityDom.search.value || "";
+    activityAutoFollow = false;
+    renderActivityLog(false);
+  });
+  if (activityDom.onlyProblems) activityDom.onlyProblems.addEventListener("change", () => {
+    activityOnlyProblems = activityDom.onlyProblems.checked;
+    activityAutoFollow = false;
+    renderActivityLog(false);
+  });
+  if (activityDom.log) activityDom.log.addEventListener("scroll", () => {
+    const nearBottom = activityDom.log.scrollHeight - activityDom.log.scrollTop - activityDom.log.clientHeight < 32;
+    if (nearBottom !== activityAutoFollow) {
+      activityAutoFollow = nearBottom;
+      if (activityDom.followLatest) {
+        activityDom.followLatest.classList.toggle("is-active", activityAutoFollow);
+        activityDom.followLatest.setAttribute("aria-pressed", String(activityAutoFollow));
+        activityDom.followLatest.textContent = activityAutoFollow ? "正在跟随最新" : "跟随最新";
+      }
+    }
+  });
+  if (activityDom.followLatest) activityDom.followLatest.addEventListener("click", () => {
+    activityAutoFollow = true;
+    activityDom.log.scrollTop = activityDom.log.scrollHeight;
+    activityDom.followLatest.classList.add("is-active");
+    activityDom.followLatest.setAttribute("aria-pressed", "true");
+    activityDom.followLatest.textContent = "正在跟随最新";
+  });
+  if (activityDom.copyLog) activityDom.copyLog.addEventListener("click", copyActivityLog);
+  if (activityDom.cancel) activityDom.cancel.addEventListener("click", requestCancel);
   claimDom.button.addEventListener("click", requestClaim);
   plannerDom.modeToday.addEventListener("click", () => { if (plannerMode !== "today") setPlannerMode("today"); });
   plannerDom.modeTemplate.addEventListener("click", () => { if (plannerMode !== "template") setPlannerMode("template"); });
@@ -1587,17 +2017,7 @@ function bindEvents() {
     }
     if (overview) renderCoinfarm();
   });
-  $$(".side-nav .nav-item[data-view], .side-nav .nav-item[data-view-link]").forEach((btn) => btn.addEventListener("click", (e) => {
-    const targetView = btn.dataset.view || btn.dataset.viewLink;
-    if (btn.tagName === "A" && btn.getAttribute("href") && btn.getAttribute("href").startsWith("#")) {
-      e.preventDefault();
-      setView(targetView);
-      const target = document.getElementById(btn.getAttribute("href").slice(1));
-      if (target) setTimeout(() => target.scrollIntoView({ behavior: "smooth", block: "start" }), 30);
-    } else {
-      setView(targetView);
-    }
-  }));
+  $$(".side-nav .nav-item[data-view]").forEach((btn) => btn.addEventListener("click", () => setView(btn.dataset.view)));
   dom.filters.addEventListener("click", (e) => {
     const btn = e.target.closest("[data-filter]");
     if (!btn) return;
@@ -1614,7 +2034,29 @@ function bindEvents() {
   dom.search.addEventListener("input", () => { searchTerm = dom.search.value.trim().toLowerCase(); renderWorlds(true); });
   dom.clearFilter.addEventListener("click", () => { currentFilter = "all"; currentWorld = "all"; searchTerm = ""; dom.search.value = ""; renderAll(); });
   $("#btnResetFilters").addEventListener("click", resetFilters);
+  dom.plantsPrev.addEventListener("click", () => goPlantsPage(plantPage - 1));
+  dom.plantsNext.addEventListener("click", () => goPlantsPage(plantPage + 1));
+  dom.plantsPageNumbers.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-plant-page]");
+    if (btn) goPlantsPage(btn.dataset.plantPage);
+  });
+  dom.worlds.addEventListener("pointerdown", (e) => {
+    if (e.pointerType === "mouse" || e.target.closest("button")) return;
+    plantSwipe = { x: e.clientX, y: e.clientY, id: e.pointerId };
+  });
+  window.addEventListener("pointerup", (e) => {
+    if (!plantSwipe || e.pointerId !== plantSwipe.id) return;
+    const dx = e.clientX - plantSwipe.x;
+    const dy = e.clientY - plantSwipe.y;
+    plantSwipe = null;
+    if (Math.abs(dx) < 48 || Math.abs(dx) < Math.abs(dy) * 1.3) return;
+    suppressPlantClick = true;
+    setTimeout(() => { suppressPlantClick = false; }, 350);
+    goPlantsPage(plantPage + (dx < 0 ? 1 : -1));
+  });
+  window.addEventListener("pointercancel", () => { plantSwipe = null; });
   dom.worlds.addEventListener("click", (e) => {
+    if (suppressPlantClick) return;
     const selectBtn = e.target.closest("[data-select-id]");
     if (selectBtn) { toggleSelect(selectBtn.dataset.selectId); return; }
     const card = e.target.closest(".plant-card.selectable");
@@ -1630,9 +2072,15 @@ function bindEvents() {
     if (e.key === "Escape" && plannerDom.picker && !plannerDom.picker.hidden) {
       closePlannerPicker();
     } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
-      e.preventDefault(); dom.search.focus(); dom.search.select();
+      if (currentView === "activity") {
+        e.preventDefault(); activityDom.search.focus(); activityDom.search.select();
+      } else if (currentView === "adventure" && adventureTab === "board") {
+        e.preventDefault(); dom.search.focus(); dom.search.select();
+      }
     } else if (e.key === "Escape" && document.activeElement === dom.search && dom.search.value) {
       dom.search.value = ""; searchTerm = ""; renderWorlds(true);
+    } else if (e.key === "Escape" && document.activeElement === activityDom.search && activityDom.search.value) {
+      activityDom.search.value = ""; activityLogQuery = ""; activityAutoFollow = false; renderActivityLog(false);
     }
   });
 }
@@ -1640,15 +2088,21 @@ function bindEvents() {
 async function init() {
   let savedView = null;
   try { savedView = localStorage.getItem("pvz-console-view"); } catch (err) { /* ignore */ }
-  const hashView = ["adventure", "coinfarm", "signin", "friend_like"].includes(location.hash.slice(1)) ? location.hash.slice(1) : null;
-  currentView = hashView || (["adventure", "signin", "friend_like"].includes(savedView) ? savedView : "coinfarm");
+  const validViews = ["adventure", "coinfarm", "signin", "friend_like", "activity"];
+  const hashView = validViews.includes(location.hash.slice(1)) ? location.hash.slice(1) : null;
+  currentView = hashView || (validViews.includes(savedView) ? savedView : "coinfarm");
+  adventureTabBoard = $("#advTabBoard");
+  adventureTabPlanner = $("#advTabPlanner");
   selectedRounds = 0;
   customRoundsActive = false;
   setView(currentView, false);
   bindEvents();
+  if (window.ResizeObserver && dom.worlds) new ResizeObserver(() => schedulePlantFit()).observe(dom.worlds);
   await refreshData(false);
   if (!overview) {
-    dom.taskSummary.textContent = "未能读取本地服务。请确认已运行 run_web.bat，并刷新本页。";
+    toast("未能读取本地服务。请确认已运行 run_web.bat，并刷新本页。", "error");
+  } else if (overview.environment && overview.environment.mumu_found === false) {
+    toast("未找到 MuMu 模拟器 12。请运行环境诊断 tools\\doctor.py，或在 config.json 填写 MuMu 的安装位置。", "error");
   }
   setInterval(() => { if (!document.hidden) refreshData(true); }, 1400);
 }
