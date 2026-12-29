@@ -28,7 +28,7 @@ class ReleasePortabilityTest(unittest.TestCase):
             self.assertIn(key, cfg["templates"])
         for key in ("yyb_start_btn", "yyb_qq_auth", "yyb_account_mismatch", "yyb_welcome"):
             self.assertIn(key, cfg["templates"])
-        self.assertEqual(__version__, "3.2.0")
+        self.assertEqual(__version__, "3.2.1")
         icon = os.path.join(ROOT, "assets", "templates", "login_taptap.png")
         with Image.open(icon) as im:
             self.assertEqual(im.size, (240, 50))

@@ -12,6 +12,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
+try:
+    sys.stdout.reconfigure(encoding="utf-8")
+except Exception:
+    pass
 
 from pvz2.login_methods import LOGIN_METHODS, describe_login_methods
 from pvz2.mumu_discovery import resolve_mumu_paths
@@ -22,11 +26,11 @@ def main() -> int:
     ok = True
     print(f"花园事务台 v{__version__} · 环境诊断")
     print(f"Python {platform.python_version()} · {platform.system()} {platform.release()}")
-    if sys.version_info < (3, 12):
-        print("  ✗ 需要 Python 3.12 或更高版本")
+    if sys.version_info[:2] not in ((3, 12), (3, 13)):
+        print(f"  ✗ 需要 64 位 Python 3.12 或 3.13（当前 {platform.python_version()}）")
         ok = False
     else:
-        print("  ✓ Python 版本满足要求")
+        print("  ✓ Python 版本满足要求（3.12/3.13）")
     print("依赖：")
     for module, label in (("numpy", "NumPy"), ("cv2", "OpenCV"), ("PIL", "Pillow")):
         try:

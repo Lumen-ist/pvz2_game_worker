@@ -1,5 +1,14 @@
 # 更新日志
 
+## [3.2.1] - 2026-12-29
+
+### 修复新机器安装依赖后仍提示缺少 Pillow
+
+- **安装脚本只接受实机验证过的 64 位 Python 3.12/3.13**：优先通过 `py -3.13` / `py -3.12` 选择解释器；若只有 3.15 等未验证版本，会明确提示并停止，不再静默继续安装。支持 `setup.ps1 -Python <解释器路径>` 手动指定。
+- **安装过程不再静默失败**：校验 `.venv` 创建、pip 升级、依赖安装、`numpy/cv2/PIL` 导入和 doctor 诊断的退出码；旧 `.venv` 版本不符或损坏时自动重建。
+- **一键启动不再回退到系统裸 Python**：`启动花园事务台.bat` 只有在 `.venv` 存在且三项依赖都能导入时才启动；未安装依赖/缺 Pillow 时弹出明确提示，先运行“安装依赖.bat”。这修复了回退到 Python 3.15 后报 `ModuleNotFoundError: No module named 'PIL'` 的问题。
+- `tools/doctor.py` 输出强制 UTF-8，版本检查与安装器一致，避免 Windows 控制台中文/勾号编码异常。
+
 ## [3.2.0] - 2026-12-29
 
 ### 应用宝渠道：新增微信登录与 QQ 登录
@@ -68,3 +77,4 @@
 
 [3.1.0]: https://github.com/Lumen-ist/pvz2_game_worker/releases/tag/v3.1.0
 [3.2.0]: https://github.com/Lumen-ist/pvz2_game_worker/releases/tag/v3.2.0
+[3.2.1]: https://github.com/Lumen-ist/pvz2_game_worker/releases/tag/v3.2.1
