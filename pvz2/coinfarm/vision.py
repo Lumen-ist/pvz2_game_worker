@@ -14,7 +14,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 ASSETS = os.path.join(ROOT, "assets", "coinfarm")
 
 COUNTER_ROI = (1545, 992, 1725, 1045)
-MAP_BALANCE_ROI = (1600, 20, 1765, 70)
+# 地图金币余额上千万后会变长，旧 ROI 会裁掉首尾数字；取金币图标与绿色加号之间的完整空白区。
+MAP_BALANCE_ROI = (1550, 20, 1818, 70)
 SUN_ROI = (55, 15, 190, 85)
 IMITATER_CARD_ROI = (8, 232, 184, 342)
 PLANT_CELLS = ((705, 235), (844, 235), (705, 395), (844, 395), (705, 555),
@@ -22,6 +23,10 @@ PLANT_CELLS = ((705, 235), (844, 235), (705, 395), (844, 395), (705, 555),
 GALAXY_DOT_X0 = 595.6
 GALAXY_DOT_STEP = 45.03
 GALAXY_WORLD_COUNT = 18
+GALAXY_DOT_Y = 1009
+GALAXY_DOT_TOLERANCE = 8.0
+# 锁定世界的挂锁在画面中央的固定覆盖层；用淡紫色实体面积判别，避免背景模板误匹配。
+GALAXY_LOCK_ROI = (933, 596, 987, 670)
 SEED_TEMPLATES = {
     "original": "seed_original_face",
     "imitater": "seed_imitater_face",
@@ -114,11 +119,37 @@ class CoinfarmVision:
             return None, None
         cx = dots[0][1]
         raw_idx = int(round((cx - GALAXY_DOT_X0) / GALAXY_DOT_STEP))
-        if 0 <= raw_idx < GALAXY_WORLD_COUNT:
+        expected_x = GALAXY_DOT_X0 + GALAXY_DOT_STEP * raw_idx
+        if (0 <= raw_idx < GALAXY_WORLD_COUNT
+                and abs(cx - expected_x) <= GALAXY_DOT_TOLERANCE):
             # 轮盘首尾相接但打开/滑动动画期间指示点会暂时偏到相邻位置；
-            # 只接受18个正常停靠位置，让调用方继续轮询直到真正停稳。
+            # 只接受落在18个标定位置附近的读数；动画经过的中间位置返回None。
             return raw_idx, cx
         return None, cx
+
+    def galaxy_page_visible(self, rgb: np.ndarray) -> bool:
+        """判断当前是否确实是星系页：底部18个指示点位置呈“17灰+1亮”。"""
+        gray = self.gray(rgb)
+        if gray.shape[0] <= GALAXY_DOT_Y or gray.shape[1] <= int(GALAXY_DOT_X0 + GALAXY_DOT_STEP * 17) + 1:
+            return False
+        values = []
+        for i in range(GALAXY_WORLD_COUNT):
+            x = int(round(GALAXY_DOT_X0 + GALAXY_DOT_STEP * i))
+            values.append(int(gray[GALAXY_DOT_Y, x]))
+        dim = sum(35 <= value <= 75 for value in values)
+        bright = sum(value >= 80 for value in values)
+        return dim >= 15 and bright >= 1 and dim + bright >= 17
+
+    def galaxy_locked(self, rgb: np.ndarray) -> bool:
+        """当前居中的世界是否带锁（仅导航到目标世界后调用）。"""
+        x0, y0, x1, y1 = GALAXY_LOCK_ROI
+        if rgb.shape[0] < y1 or rgb.shape[1] < x1:
+            return False
+        sub = rgb[y0:y1, x0:x1].astype(np.int16)
+        r, g, b = sub[..., 0], sub[..., 1], sub[..., 2]
+        lavender = ((r > 90) & (g > 90) & (b > 115)
+                    & ((b - r) > 12) & (np.abs(r - g) < 25))
+        return int(lavender.sum()) >= 800
 
     @staticmethod
     def _fraction(mask: np.ndarray, box: tuple[int, int, int, int]) -> float:

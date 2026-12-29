@@ -14,18 +14,28 @@ from pvz2.version import __version__
 
 
 class ReleasePortabilityTest(unittest.TestCase):
-    def test_release_config_uses_auto_discovery_and_taptap_login(self):
+    def test_release_config_uses_auto_discovery_and_appstore_wechat_login(self):
         with open(os.path.join(ROOT, "config.json"), encoding="utf-8") as f:
             cfg = json.load(f)
         self.assertEqual(cfg["adb"]["path"], "auto")
         self.assertEqual(cfg["mumu"]["manager"], "auto")
-        self.assertEqual(cfg["game"]["login_mode"], "taptap")
+        self.assertEqual(cfg["game"]["package"], "com.tencent.tmgp.pvz2hdtxyyb")
+        self.assertEqual(cfg["game"]["login_mode"], "wechat")
         self.assertIn("login_taptap", cfg["coords"])
         self.assertIn("login_taptap", cfg["templates"])
-        self.assertEqual(__version__, "3.1.0")
+        for key in ("login_qq", "login_wechat"):
+            self.assertIn(key, cfg["coords"])
+            self.assertIn(key, cfg["templates"])
+        for key in ("yyb_start_btn", "yyb_qq_auth", "yyb_account_mismatch", "yyb_welcome"):
+            self.assertIn(key, cfg["templates"])
+        self.assertEqual(__version__, "3.2.0")
         icon = os.path.join(ROOT, "assets", "templates", "login_taptap.png")
         with Image.open(icon) as im:
             self.assertEqual(im.size, (240, 50))
+        with Image.open(os.path.join(ROOT, "assets", "templates", "login_wechat.png")) as im:
+            self.assertEqual(im.size, (245, 64))
+        with Image.open(os.path.join(ROOT, "assets", "templates", "login_qq.png")) as im:
+            self.assertEqual(im.size, (240, 64))
         # 真机原始登录画面样本在开发机上；CI/克隆包没有私人根目录样本时跳过视觉分数断言。
         sample = os.path.join(ROOT, "shot_launch2.png")
         if os.path.isfile(sample):

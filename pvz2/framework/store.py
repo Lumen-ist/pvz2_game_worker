@@ -185,6 +185,18 @@ class Store:
                     data TEXT NOT NULL DEFAULT '{}',
                     error TEXT
                 );
+                CREATE TABLE IF NOT EXISTS courtyard_runs (
+                    task_id TEXT PRIMARY KEY,
+                    status TEXT NOT NULL,
+                    local_date TEXT NOT NULL,
+                    started_at TEXT NOT NULL,
+                    finished_at TEXT,
+                    play_coin INTEGER,
+                    create_coin INTEGER,
+                    verification TEXT NOT NULL DEFAULT 'pending',
+                    data TEXT NOT NULL DEFAULT '{}',
+                    error TEXT
+                );
                 """
             )
             task_columns = {r["name"] for r in c.execute("PRAGMA table_info(tasks)")}
@@ -573,6 +585,50 @@ class Store:
                 (local_date,),
             ).fetchone()
         return row is not None
+
+    # ------------------------------------------------------- creative courtyard
+
+    def start_courtyard_run(self, task_id: str, local_date: str):
+        with self._conn() as c:
+            c.execute(
+                """INSERT OR REPLACE INTO courtyard_runs
+                   (task_id,status,local_date,started_at,play_coin,create_coin,verification,data)
+                   VALUES(?, 'running', ?, ?, NULL, NULL, 'pending', '{}')""",
+                (task_id, local_date, now_iso()),
+            )
+
+    def update_courtyard_run(self, task_id: str, **fields):
+        allowed = {"status", "finished_at", "play_coin", "create_coin", "verification", "data", "error"}
+        parts, values = [], []
+        for k, v in fields.items():
+            if k in allowed:
+                parts.append(f"{k}=?")
+                values.append(_json(v) if k == "data" and not isinstance(v, str) else v)
+        if not parts:
+            return
+        values.append(task_id)
+        with self._conn() as c:
+            c.execute(f"UPDATE courtyard_runs SET {','.join(parts)} WHERE task_id=?", values)
+
+    def _courtyard_row(self, row):
+        d = dict(row)
+        try:
+            d["data"] = json.loads(d.get("data") or "{}")
+        except Exception:
+            d["data"] = {}
+        return d
+
+    def latest_courtyard_run(self):
+        with self._conn() as c:
+            row = c.execute("SELECT * FROM courtyard_runs ORDER BY started_at DESC, rowid DESC LIMIT 1").fetchone()
+        return self._courtyard_row(row) if row else None
+
+    def list_courtyard_runs(self, limit: int = 8):
+        with self._conn() as c:
+            rows = c.execute(
+                "SELECT * FROM courtyard_runs ORDER BY started_at DESC, rowid DESC LIMIT ?", (int(limit),)
+            ).fetchall()
+        return [self._courtyard_row(r) for r in rows]
 
     # -------------------------------------------------------------- tasks
 

@@ -217,6 +217,11 @@ class CoinfarmVisionTest(unittest.TestCase):
         self.assertEqual(self.v.read_map_balance(ref("80_map_324118.png")).value, 324118)
         self.assertEqual(sorted(self.v.digits), list("0123456789"))
 
+    def test_map_balance_reads_eight_digit_amount_without_clipping_edges(self):
+        rgb = load_rgb(os.path.join(ROOT, "tests", "fixtures", "coinfarm_map_balance_10956650.png"))
+        r = self.v.read_map_balance(rgb)
+        self.assertEqual((r.present, r.value, r.text), (True, 10_956_650, "10,956,650"))
+
     def test_galaxy_route_is_shortest_on_18_ring(self):
         self.assertEqual(plan_galaxy_route(10, 3)["direction"], "minus")
         r = plan_galaxy_route(10, 3)
@@ -780,6 +785,7 @@ class CoinfarmControllerLogicTest(unittest.TestCase):
         self.assertEqual(events.count("verify_deck"), 1)
         self.assertTrue(any("本次起始金币余额" in msg and "6,200,000" in msg for _, msg in logs), logs)
         self.assertTrue(any("仅检查这一次" in msg for _, msg in logs), logs)
+        self.assertEqual(events.count("restart_to_chooser"), 1, "只在一轮与下一轮之间重开，最后一轮完成直接退出地图")
 
 
 if __name__ == "__main__":

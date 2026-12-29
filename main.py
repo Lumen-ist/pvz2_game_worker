@@ -6,6 +6,7 @@
     python main.py --all           # 按优先级跑全部已注册模块
     python main.py --dry-run       # 只看不动：单帧诊断
     python main.py --list          # 列出可用模块
+    python main.py --login-mode official   # 显式指定本次登录方式（默认读 config.json）
 """
 
 from __future__ import annotations
@@ -28,6 +29,7 @@ from pvz2.adb import AdbError                      # noqa: E402
 from pvz2.context import Context                   # noqa: E402
 from pvz2.diagnostics import diagnose              # noqa: E402
 from pvz2.errors import StepError                  # noqa: E402
+from pvz2.login_methods import LOGIN_METHODS, activate_login_method_config  # noqa: E402
 from pvz2.module import PRIORITY, REGISTRY         # noqa: E402
 from pvz2.states import classify                   # noqa: E402
 import pvz2.modules                                # noqa: F401,E402  触发注册
@@ -74,6 +76,8 @@ def main() -> int:
     parser.add_argument("--all", action="store_true", help="按优先级执行全部模块")
     parser.add_argument("--dry-run", action="store_true", help="只看不动：单帧诊断")
     parser.add_argument("--list", action="store_true", help="列出模块")
+    parser.add_argument("--login-mode", choices=[m.id for m in LOGIN_METHODS], default=None,
+                        help="本次登录页点击的登录方式；省略时按 config.json 的 game.login_mode")
     args = parser.parse_args()
 
     if args.list:
@@ -83,7 +87,10 @@ def main() -> int:
         return 0
 
     order = resolve_order(["all"] if args.all else args.modules)
-    ctx = Context(load_config(), log=print, dry_run=args.dry_run)
+    cfg = load_config()
+    if args.login_mode:
+        activate_login_method_config(cfg, args.login_mode)
+    ctx = Context(cfg, log=print, dry_run=args.dry_run)
     t0 = time.monotonic()
 
     try:

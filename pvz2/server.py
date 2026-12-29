@@ -122,6 +122,8 @@ class Handler(BaseHTTPRequestHandler):
                 })
             elif path == "/api/overview":
                 self._json(200, self.service.overview())
+            elif path == "/api/login-methods":
+                self._json(200, {"ok": True, **self.service.login_options()})
             elif path == "/api/catalog":
                 self._json(200, {"ok": True, "catalog": self.service.store.catalog})
             elif path == "/api/adventure-plan-templates":
@@ -211,6 +213,9 @@ class Handler(BaseHTTPRequestHandler):
             elif path == "/api/friend-like/run":
                 task = self.service.submit("friend_like", "run", {})
                 self._json(202, {"ok": True, "task": task})
+            elif path == "/api/courtyard/run":
+                task = self.service.submit("courtyard", "run", {})
+                self._json(202, {"ok": True, "task": task})
             elif path == "/api/coinfarm/run":
                 cfg = self.service.config.get("coinfarm", {})
                 rounds = body.get("rounds", cfg.get("rounds_default", 0))
@@ -259,8 +264,20 @@ class Handler(BaseHTTPRequestHandler):
                 res = self.service.adventure_template_apply(str(body.get("id") or ""), start=start)
                 self._json(200, {**res, "planning": self.service.adventure_plan_payload()})
             elif path == "/api/system/open-game":
-                task = self.service.submit("game", "open_game", {})
+                payload = {}
+                if "login_mode" in body and body.get("login_mode") is not None:
+                    requested = body.get("login_mode")
+                    if not isinstance(requested, str):
+                        raise ApiError(400, "login_mode 必须是字符串")
+                    payload["login_mode"] = self.service.require_login_mode(requested)
+                task = self.service.submit("game", "open_game", payload)
                 self._json(202, {"ok": True, "task": task})
+            elif path == "/api/system/login-mode":
+                requested = body.get("login_mode")
+                if not isinstance(requested, str) or not requested.strip():
+                    raise ApiError(400, "login_mode 必须是非空字符串")
+                info = self.service.set_login_mode(requested)
+                self._json(200, {"ok": True, **info})
             elif m := re.fullmatch(r"/api/tasks/([a-f0-9]+)/cancel", path):
                 res = self.service.store.cancel_task(m.group(1))
                 if not res.get("ok"):

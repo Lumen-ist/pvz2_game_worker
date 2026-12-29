@@ -13,9 +13,9 @@
     "offline_restart_after_seconds": 30
   },
   "game": {
-    "package": "com.popcap.pvz2cthdbk",
+    "package": "com.tencent.tmgp.pvz2hdtxyyb",
     "activity": "com.talkweb.twOfflineSdk.activity.PermisionActivity",
-    "login_mode": "taptap"
+    "login_mode": "wechat"
   },
   "screen": {
     "width": 1920,
@@ -55,6 +55,7 @@
   "open_game": {
     "poll_seconds": 0.3,
     "quiet_seconds": 8.0,
+    "qq_auth_timeout_seconds": 180,
     "action_settle_seconds": 0.35,
     "action_retry_seconds": 4.0,
     "popup_settle_seconds": 0.8,
@@ -63,6 +64,10 @@
   "coords": {
     "login_official": [843, 901],
     "login_taptap": [1114, 907],
+    "login_qq": [840, 886],
+    "login_wechat": [1115, 886],
+    "account_mismatch_confirm": [960, 772],
+    "welcome_confirm": [960, 842],
     "start_game": [963, 862],
     "popup_close": [1628, 91],
     "adcard_checkbox": [1688, 966],
@@ -100,6 +105,11 @@
     "galaxy_order": ["神秘埃及","海盗港湾","狂野西部","功夫世界","未来世界","黑暗时代","巨浪沙滩","冰河世界","天空之城","失落之城","摇滚年代","恐龙危机","摩登世界","蒸汽时代","复兴时代","平安时代","海底世界","月球基地"],
     "galaxy_target_index": 3,
     "galaxy_step_timeout_seconds": 4.0,
+    "galaxy_stable_samples": 3,
+    "galaxy_stable_interval_seconds": 0.18,
+    "galaxy_stable_pixel_tolerance": 2.5,
+    "galaxy_max_swipes": 32,
+    "max_crash_recoveries": 1,
     "setup_timeout_seconds": 18,
     "prompt_timeout_seconds": 25,
     "chooser_timeout_seconds": 20,
@@ -158,7 +168,8 @@
       "start_wave": [1660, 155], "pause": [1855, 68], "restart": [960, 965],
       "return_map": [590, 970], "confirm_exit": [1171, 745],
       "galaxy": [1838, 1002], "galaxy_kungfu": [960, 560],
-      "world_enter": [960, 940], "galaxy_swipe": [1370, 650, 1010, 650, 900],
+      "world_enter": [960, 940], "galaxy_swipe": [1340, 650, 1060, 650, 1050],
+      "galaxy_swipe_retry": [1370, 650, 1010, 650, 900],
       "map_pan": [1500, 650, 550, 650, 1100]
     }
   },
@@ -174,7 +185,13 @@
     "adcard_title":   {"file": "adcard_title.png",   "roi": [760, 20, 1140, 110]},
     "login_btn":      {"file": "login_btn.png",      "roi": [650, 840, 1030, 960]},
     "login_taptap":   {"file": "login_taptap.png",   "roi": [940, 850, 1280, 960]},
+    "login_qq":       {"file": "login_qq.png",       "roi": [690, 830, 1270, 940]},
+    "login_wechat":   {"file": "login_wechat.png",   "roi": [690, 830, 1270, 940]},
     "start_btn":      {"file": "start_btn.png",      "roi": [770, 800, 1150, 930]},
+    "yyb_start_btn":  {"file": "yyb_start_btn.png",  "roi": [760, 760, 1160, 960]},
+    "yyb_qq_auth":    {"file": "yyb_qq_auth.png",    "roi": [700, 0, 1250, 130]},
+    "yyb_account_mismatch": {"file": "yyb_account_mismatch.png", "roi": [580, 440, 1340, 650]},
+    "yyb_welcome":    {"file": "yyb_welcome.png",    "roi": [760, 100, 1180, 320]},
     "home_signin":    {"file": "home_signin.png",    "roi": [220, 80, 400, 240]},
     "chk_off":        {"file": "chk_off.png",        "roi": [1600, 900, 1760, 1040]},
     "chk_on":         {"file": "chk_on.png",         "roi": [1600, 900, 1760, 1040]},
@@ -195,8 +212,9 @@
     "adv_close_x":    {"file": "adv_close_x.png",    "roi": [1500, 60, 1720, 220]},
     "friend_close_x": {"file": "friend_close_x.png", "roi": [1450, 60, 1700, 230]},
     "arena_anchor":   {"file": "arena_anchor.png",   "roi": [940, 540, 1260, 720]},
-    "arena_courtyard": {"file": "arena_courtyard.png", "roi": [1030, 800, 1290, 910]},
+    "arena_courtyard": {"file": "arena_courtyard.png", "roi": [804, 540, 1680, 930]},
     "cy_anchor":      {"file": "cy_anchor.png",      "roi": [780, 30, 1320, 230]},
+    "cy_close_x":     {"file": "cy_close_x.png",     "roi": [1490, 40, 1740, 225]},
     "bind_device_title": {"file": "bind_device_title.png", "roi": [700, 280, 1220, 470]}
   }
 }

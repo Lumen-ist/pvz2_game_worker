@@ -61,6 +61,8 @@ let adventureTab = "board";
 let selectedRounds = 0;
 let customRoundsActive = false;
 const CF_MAX_ROUNDS = 500;
+let loginChoice = null;
+let loginSubmitBusy = false;
 
 const dom = {
   worlds: $("#worlds"), stats: $("#stats"), filters: $("#statusFilters"),
@@ -74,6 +76,9 @@ const dom = {
   lastSync: $("#lastSyncText"), onlineDot: $("#onlineDot"), onlineText: $("#onlineText"),
   btnRefresh: $("#btnRefresh"), btnOpenGame: $("#btnOpenGame"), toastRoot: $("#toastRoot"),
   navActivityPulse: $("#navActivityPulse"),
+  loginPicker: $("#loginPicker"), loginMethods: $("#loginPickerMethods"), loginHint: $("#loginPickerHint"),
+  loginError: $("#loginPickerError"), loginConfirm: $("#loginPickerConfirm"), loginConfirmText: $("#loginPickerConfirmText"),
+  loginCancel: $("#loginPickerCancel"), loginClose: $("#loginPickerClose"),
 };
 
 const cfDom = {
@@ -127,11 +132,18 @@ const plannerTemplateDefaults = () => ({ auto_shutdown: true, preempt_coinfarm: 
 const plannerTemplateCopyOf = (x) => JSON.parse(JSON.stringify(x));
 const signinDom = {
   view: $("#signinView"), state: $("#signinState"), title: $("#signinTitle"), hint: $("#signinHint"),
-  button: $("#btnSignin"), buttonText: $("#btnSigninText"), history: $("#signinHistoryList"), date: $("#signinDateSeal"),
+  button: $("#btnSignin"), buttonText: $("#btnSigninText"), history: $("#signinHistoryList"), date: $("#dailyDate"),
 };
 const friendLikeDom = {
   view: $("#friendLikeView"), state: $("#friendLikeState"), title: $("#friendLikeTitle"), hint: $("#friendLikeHint"),
   button: $("#btnFriendLike"), buttonText: $("#btnFriendLikeText"), history: $("#friendLikeHistoryList"), seal: $("#friendLikeSeal"),
+};
+const dailyDom = { view: $("#dailyView") };
+const courtyardDom = {
+  view: $("#courtyardView"), state: $("#courtyardState"), hint: $("#courtyardHint"),
+  play: $("#courtyardPlay"), create: $("#courtyardCreate"),
+  playDelta: $("#courtyardPlayDelta"), createDelta: $("#courtyardCreateDelta"),
+  button: $("#btnCourtyard"), buttonText: $("#btnCourtyardText"), history: $("#courtyardHistoryList"),
 };
 const activityDom = {
   view: $("#activityView"), list: $("#activityTaskList"), listCount: $("#activityTaskListCount"),
@@ -248,13 +260,128 @@ function renderHeader() {
   dom.btnOpenGame.disabled = busy;
   dom.btnOpenGame.classList.toggle("is-busy", openActive);
   dom.btnOpenGame.setAttribute("aria-busy", openActive ? "true" : "false");
-  dom.btnOpenGame.title = openActive ? "正在启动或接管游戏，进度会实时写入执行流水" : "启动或接管游戏到稳定主界面";
+  dom.btnOpenGame.title = openActive ? "正在启动或接管游戏，进度会实时写入执行流水" : "先选择登录方式，再启动或接管游戏到稳定主界面";
   const openLabel = dom.btnOpenGame.querySelector("span");
   if (openLabel) openLabel.textContent = openActive ? (overview.active_task.status === "cancel_requested" ? "正在收尾…" : "接管中…") : "启动 / 接管游戏";
   dom.btnRefresh.title = busy ? "当前有任务在执行，完成后再同步" : "逐页扫描 9 个页签并更新 40 项真实状态（只读，不点开始）";
   if (dom.navActivityPulse) {
     dom.navActivityPulse.hidden = !busy;
     dom.navActivityPulse.title = busy ? `正在执行：${taskTitle(overview.active_task)}` : "";
+  }
+}
+
+/* ───────────── 启动前选择登录方式 ───────────── */
+function loginMethodList() {
+  const env = overview && overview.environment || {};
+  return Array.isArray(env.login_methods) ? env.login_methods : [];
+}
+
+function selectedLoginMethod() {
+  return loginMethodList().find((m) => m.id === loginChoice) || null;
+}
+
+function renderLoginPicker() {
+  if (!overview || !dom.loginPicker || dom.loginPicker.hidden) return;
+  const env = overview.environment || {};
+  const methods = loginMethodList();
+  if (!methods.some((m) => m.id === loginChoice && m.available)) {
+    const preferred = methods.find((m) => m.id === env.login_mode && m.available)
+      || methods.find((m) => m.recommended && m.available)
+      || methods.find((m) => m.available);
+    loginChoice = preferred ? preferred.id : null;
+  }
+  dom.loginMethods.innerHTML = methods.length ? methods.map((m) => {
+    const chosen = m.id === loginChoice;
+    const iconName = m.id === "official" ? "shield" : "gamepad";
+    return `<button type="button" class="login-method ${chosen ? "is-selected" : ""}" role="radio" aria-checked="${chosen}" data-login-method="${esc(m.id)}" ${m.available ? "" : "disabled"}>
+      <span class="login-method-radio" aria-hidden="true"></span>
+      <span class="login-method-icon" aria-hidden="true">${icon(iconName)}</span>
+      <span class="login-method-copy">
+        <span class="login-method-title"><strong>${esc(m.label)}</strong>${m.recommended ? `<em class="login-badge is-recommended">默认</em>` : ""}<em class="login-badge ${m.verified ? "is-verified" : "is-unverified"}">${m.verified ? "已实机验证" : "未完成全链路验证"}</em></span>
+        <span class="login-method-desc">${esc(m.note || "")}</span>
+        ${m.available ? "" : `<span class="login-method-missing">暂不可用：${esc(m.unavailable_reason || "缺少配置")}</span>`}
+      </span>
+      <span class="login-method-check" aria-hidden="true">${icon("check")}</span>
+    </button>`;
+  }).join("") : `<p class="login-picker-empty">${icon("alert")}<span>本地服务没有返回可用的登录方式，请重启服务后刷新页面。</span></p>`;
+  const chosen = selectedLoginMethod();
+  const busy = !!overview.active_task || loginSubmitBusy;
+  dom.loginConfirm.disabled = busy || !chosen || !chosen.available;
+  dom.loginConfirmText.textContent = loginSubmitBusy
+    ? "正在提交…"
+    : chosen && chosen.available ? `用${chosen.label}启动游戏` : "请选择登录方式";
+  dom.loginCancel.disabled = loginSubmitBusy;
+  dom.loginClose.disabled = loginSubmitBusy;
+  dom.loginError.textContent = env.login_error || "";
+  dom.loginError.hidden = !env.login_error;
+  let hint = "";
+  let warn = false;
+  if (!methods.length) {
+    hint = "没有可显示的登录方式。";
+    warn = true;
+  } else if (!chosen) {
+    hint = "当前没有可用的登录方式，请检查 config.json 的 coords 与 templates。";
+    warn = true;
+  } else if (!chosen.verified) {
+    hint = `注意：${chosen.label}尚未完成全链路验证；后续授权、实名认证等页面可能需要你在 MuMu 中手动完成。程序不会代填或绕过。`;
+    warn = true;
+  } else {
+    hint = `${chosen.label}已在当前版本实机验证：登录页将只点击这个按钮。`;
+  }
+  dom.loginHint.textContent = hint;
+  dom.loginHint.className = `login-picker-hint ${warn ? "is-warn" : ""}`;
+}
+
+function openLoginPicker() {
+  if (!overview || !dom.loginPicker) return;
+  if (overview.active_task) {
+    toast("当前已有任务在执行，请完成后再启动游戏。", "info");
+    return;
+  }
+  if (!loginMethodList().length) {
+    toast("本地服务尚未提供登录方式列表，请重启服务并刷新页面。", "error");
+    return;
+  }
+  loginChoice = null;
+  loginSubmitBusy = false;
+  dom.loginPicker.hidden = false;
+  document.body.classList.add("login-picker-open");
+  renderLoginPicker();
+  const target = dom.loginMethods.querySelector(".login-method.is-selected:not(:disabled)")
+    || dom.loginMethods.querySelector(".login-method:not(:disabled)");
+  if (target) target.focus();
+}
+
+function closeLoginPicker(restoreFocus = true) {
+  if (!dom.loginPicker || dom.loginPicker.hidden) return;
+  dom.loginPicker.hidden = true;
+  document.body.classList.remove("login-picker-open");
+  try { sessionStorage.setItem("pvz-login-prompt-dismissed", "1"); } catch (err) { /* 无本地存储也能用 */ }
+  if (restoreFocus) dom.btnOpenGame.focus();
+}
+
+async function confirmLoginPicker() {
+  if (!overview || overview.active_task || loginSubmitBusy) return;
+  const method = selectedLoginMethod();
+  if (!method || !method.available) return;
+  loginSubmitBusy = true;
+  renderLoginPicker();
+  try {
+    // 先保存本次服务运行期间的默认方式，让后续自动任务需要启动游戏时也沿用；
+    // 不会写回 config.json，下次启动服务仍会重新询问并默认官方登录。
+    await api("/api/system/login-mode", { method: "POST", body: JSON.stringify({ login_mode: method.id }) });
+    await api("/api/system/open-game", { method: "POST", body: JSON.stringify({ login_mode: method.id }) });
+    loginSubmitBusy = false;
+    closeLoginPicker(false);
+    trackedTaskId = null;
+    finalizedTaskId = null;
+    toast(`已按【${method.label}】提交启动 / 接管游戏：只点击这个登录按钮，进度见执行流水。`, "success");
+    await refreshData(false);
+  } catch (err) {
+    loginSubmitBusy = false;
+    toast(err.message, "error");
+    await refreshData(true);
+    if (!dom.loginPicker.hidden) renderLoginPicker();
   }
 }
 
@@ -492,10 +619,11 @@ function renderSelection() {
 }
 
 function taskTitle(t) {
-  const names = { adventure: "植物探险", game: "设备与游戏", coinfarm: "金币工坊", signin: "每日签到", friend_like: "好友点赞" };
+  const names = { adventure: "植物探险", game: "设备与游戏", coinfarm: "金币工坊", signin: "每日签到", friend_like: "好友点赞", courtyard: "创意庭院签到" };
   const actions = t.feature === "signin"
     ? { run: "自适应月历签到" }
     : t.feature === "friend_like" ? { run: "好友一键点赞并回主页" }
+    : t.feature === "courtyard" ? { run: "读取游玩币/创作币并回主页" }
     : { scan: "同步探险状态", explore: "开始所选探险", claim: "快速领取已完成奖励", plan_cycle: "执行到期探险周期", open_game: "打开游戏到主界面", run: "开始刷金币" };
   return `${names[t.feature] || t.feature} · ${actions[t.action] || t.action}`;
 }
@@ -503,15 +631,15 @@ function taskTitle(t) {
 const TASK_STATUS = {
   queued: ["排队中", "badge-queued"], running: ["执行中", "badge-running"],
   cancel_requested: ["正在停止", "badge-running"], succeeded: ["已完成", "badge-success"],
-  failed: ["失败", "badge-failed"], cancelled: ["已取消", "badge-cancelled"],
+  stopped: ["已停止", "badge-success"], failed: ["失败", "badge-failed"], cancelled: ["已取消", "badge-cancelled"],
 };
 
 /* ───────────── 执行流水：独立任务中心，完整读取与实时增量 ───────────── */
 function featureIconName(feature) {
-  return { coinfarm: "coins", adventure: "compass", signin: "calendar", friend_like: "heart", game: "gamepad" }[feature] || "list";
+  return { coinfarm: "coins", adventure: "compass", signin: "calendar", friend_like: "heart", courtyard: "sprout", game: "gamepad" }[feature] || "list";
 }
 function featureDisplayName(feature) {
-  return { coinfarm: "金币工坊", adventure: "植物探险", signin: "每日签到", friend_like: "好友点赞", game: "设备与游戏" }[feature] || feature || "任务";
+  return { coinfarm: "金币工坊", adventure: "植物探险", signin: "每日签到", friend_like: "好友点赞", courtyard: "创意庭院签到", game: "设备与游戏" }[feature] || feature || "任务";
 }
 function taskIsLive(task) {
   return !!task && ["queued", "running", "cancel_requested"].includes(task.status);
@@ -528,18 +656,18 @@ function taskElapsedSeconds(task) {
   return null;
 }
 function taskStatusLabel(task) {
-  if (task.status === "cancelled" && task.feature === "coinfarm" && task.result && task.result.stopped_by_user) return "已安全停止";
+  if (task.feature === "coinfarm" && task.result && task.result.stopped_by_user && ["stopped", "cancelled"].includes(task.status)) return "已停止";
   return TASK_STATUS[task.status] ? TASK_STATUS[task.status][0] : task.status;
 }
 function taskTone(task) {
-  if (task.status === "succeeded") return "badge-success";
+  if (task.status === "succeeded" || task.status === "stopped") return "badge-success";
   if (task.status === "failed") return "badge-failed";
   if (task.status === "cancelled") return "badge-cancelled";
   if (task.status === "queued") return "badge-queued";
   return "badge-running";
 }
 function activityFeatureCounts() {
-  const counts = { all: activityTasks.length, coinfarm: 0, adventure: 0, signin: 0, friend_like: 0, game: 0 };
+  const counts = { all: activityTasks.length, coinfarm: 0, adventure: 0, signin: 0, friend_like: 0, courtyard: 0, game: 0 };
   for (const t of activityTasks) if (counts[t.feature] !== undefined) counts[t.feature] += 1;
   counts.running = activityTasks.filter(taskIsLive).length;
   return counts;
@@ -554,7 +682,7 @@ function renderActivityList() {
   if (activityDom.totalTasks) activityDom.totalTasks.textContent = counts.all.toLocaleString("en-US");
   if (activityDom.runningTasks) activityDom.runningTasks.textContent = String(counts.running || 0);
   if (activityDom.listCount) activityDom.listCount.textContent = activityFeature === "all" ? `共 ${counts.all} 条` : `显示 ${filtered.length} / 共 ${counts.all} 条`;
-  const countIds = { all: "activityCountAll", coinfarm: "activityCountCoinfarm", adventure: "activityCountAdventure", signin: "activityCountSignin", friend_like: "activityCountFriend", game: "activityCountGame" };
+  const countIds = { all: "activityCountAll", coinfarm: "activityCountCoinfarm", adventure: "activityCountAdventure", signin: "activityCountSignin", friend_like: "activityCountFriend", courtyard: "activityCountCourtyard", game: "activityCountGame" };
   for (const [key, id] of Object.entries(countIds)) {
     const el = document.getElementById(id);
     if (el) el.textContent = String(counts[key] || 0).padStart(2, "0");
@@ -595,7 +723,7 @@ function activityStatItems(task) {
   if (task.feature === "coinfarm" && result.requested_rounds !== undefined) {
     const completed = Number(result.completed_rounds) || 0;
     const requested = Number(result.requested_rounds) || 0;
-    items.push({ label: "完成轮数", value: `${completed} / ${requested || "连续"}`, note: task.status === "cancelled" && completed < requested ? "提前结束" : "" });
+    items.push({ label: "完成轮数", value: `${completed} / ${requested || "连续"}`, note: result.stopped_by_user ? "用户停止" : (completed < requested ? "提前结束" : "") });
     items.push({ label: "金币收益", value: signedCoins(result.coins_gained), note: result.coin_balance_before != null && result.coin_balance_after != null ? `${formatCoins(result.coin_balance_before)} → ${formatCoins(result.coin_balance_after)}` : "游戏内实读", tone: "is-gold" });
     items.push({ label: "平均每轮", value: elapsed && completed ? `${(elapsed / completed).toFixed(1)} 秒` : "—", note: "" });
     items.push({ label: "总用时", value: formatElapsed(elapsed), note: `开始 ${formatTime(task.started_at || task.created_at, true)}` });
@@ -850,11 +978,12 @@ function formatElapsed(seconds) {
 }
 
 function setView(view, persist = true) {
-  const target = ["adventure", "signin", "friend_like", "activity"].includes(view) ? view : "coinfarm";
+  // 每日签到 / 好友点赞 / 创意庭院合并为「每日事务」；保留旧 hash 的兼容入口。
+  const requested = ({ signin: "daily", friend_like: "daily", courtyard: "daily", daily: "daily" })[view] || view;
+  const target = ["adventure", "daily", "activity"].includes(requested) ? requested : "coinfarm";
   currentView = target;
   cfDom.view.hidden = target !== "coinfarm";
-  if (signinDom.view) signinDom.view.hidden = target !== "signin";
-  if (friendLikeDom.view) friendLikeDom.view.hidden = target !== "friend_like";
+  if (dailyDom.view) dailyDom.view.hidden = target !== "daily";
   if (activityDom.view) activityDom.view.hidden = target !== "activity";
   const adventureView = $("#adventureView");
   if (adventureView) adventureView.hidden = target !== "adventure";
@@ -867,7 +996,7 @@ function setView(view, persist = true) {
       try { btn.scrollIntoView({ block: "nearest", inline: "nearest" }); } catch (err) { /* 旧浏览器忽略平滑滚动参数 */ }
     }
   });
-  cfDom.crumb.textContent = { coinfarm: "金币工坊", signin: "每日签到", friend_like: "好友点赞", adventure: "植物探险", activity: "执行流水" }[target];
+  cfDom.crumb.textContent = { coinfarm: "金币工坊", daily: "每日事务", adventure: "植物探险", activity: "执行流水" }[target];
   if (persist) {
     try { localStorage.setItem("pvz-console-view", target); } catch (err) { /* 本地存储不可用不影响功能 */ }
     try { history.replaceState(null, "", `#${target}`); } catch (err) { /* file URL 等场景忽略 */ }
@@ -906,35 +1035,31 @@ function renderSignin() {
   const busy = !!active;
   const latest = info.latest_run || null;
   const today = info.today || "";
-  signinDom.date.textContent = today ? today.slice(5).replace("-", "/") : "今日";
-  let title = "今日签到尚未执行", hint = "今日可领取一次。", state = "待执行", cls = "is-idle";
+  if (signinDom.date) signinDom.date.textContent = today ? today.slice(5).replace("-", "/") : "今日";
+  let hint = "今日尚未签到，可领取一次。", state = "待执行", cls = "is-idle";
   let failedToday = false;
   if (running) {
-    title = "正在执行每日签到…";
-    hint = "正在识别签到入口与今日绿勾。";
+    hint = "正在识别签到入口与今日绿勾…";
     state = active.status === "cancel_requested" ? "正在收尾" : "执行中"; cls = "is-run";
   } else if (info.today_done) {
     const st = latest && latest.local_date === today ? latest.status : "verified";
     if (st === "uncertain") {
-      title = "签到结果待确认";
       hint = "已发出签到动作，未确认结果；今日不再重复点击。";
       state = "待确认"; cls = "is-warn";
     } else if (st === "already_verified") {
-      title = "今日此前已签到"; hint = "今日已完成，无需重复领取。"; state = "已确认"; cls = "is-done";
+      hint = "今日此前已签到，无需重复领取。"; state = "已确认"; cls = "is-done";
     } else {
-      title = latest && latest.claimed ? "今日签到已领取" : "今日签到已完成";
-      hint = "今日已完成。"; state = "已完成"; cls = "is-done";
+      hint = latest && latest.claimed ? "今日签到已领取，已完成。" : "今日签到已完成。";
+      state = "已完成"; cls = "is-done";
     }
   } else {
     failedToday = !!(latest && latest.local_date === today && latest.status === "failed");
     if (failedToday) {
-      title = "上次签到未完成";
-      hint = `未确认领取：${latest.error || latest.verification || "画面条件不满足"}。可重试。`;
+      hint = `上次未完成：${latest.error || latest.verification || "画面条件不满足"}。可重试。`;
       state = "上次失败 · 可重试"; cls = "is-warn";
     }
   }
-  if (busy && !running) { state = "设备任务占用中"; cls = "is-idle"; }
-  signinDom.title.textContent = title;
+  if (busy && !running) { state = "设备任务占用中"; cls = "is-idle"; hint = "当前有其它任务执行，完成后再签到。"; }
   signinDom.hint.textContent = hint;
   signinDom.state.textContent = state;
   signinDom.state.className = `signin-state ${cls}`;
@@ -956,43 +1081,35 @@ function renderFriendLike() {
   const busy = !!active;
   const latest = info.latest_run || null;
   const today = info.today || "";
-  friendLikeDom.seal.textContent = today ? today.slice(5).replace("-", "/") : "今日";
-  let title = "今日好友点赞尚未执行";
+  if (friendLikeDom.seal) friendLikeDom.seal.textContent = today ? today.slice(5).replace("-", "/") : "今日";
   let hint = "可点时点赞一次，已点赞则跳过。";
   let state = "待执行", cls = "is-idle", failedToday = false;
   if (running) {
-    title = "正在执行好友点赞…";
-    hint = "正在识别一键点赞按钮。";
+    hint = "正在识别一键点赞按钮…";
     state = active.status === "cancel_requested" ? "等待安全收尾" : "执行中"; cls = "is-run";
   } else if (info.today_done) {
     const todayRun = (info.history || []).find((r) => r.local_date === today && ["verified_liked", "already_liked", "uncertain"].includes(r.status));
     if (todayRun && todayRun.status === "uncertain") {
-      title = "好友点赞结果待确认";
       hint = `已发出点击但未确认变灰：${todayRun.error || "画面证据不足"}。今日不再重复点击。`;
       state = "待确认"; cls = "is-warn";
     } else if (todayRun && todayRun.status === "already_liked") {
-      title = "今日此前已点赞";
-      hint = "按钮已灰，未重复点击。";
+      hint = "今日此前已点赞：按钮已灰，未重复点击。";
       state = "已处理"; cls = "is-done";
     } else if (todayRun && todayRun.status === "verified_liked") {
       const checkedHome = todayRun.data && todayRun.data.home_verified;
-      const v = todayRun.data && todayRun.data.verification_data || {};
-      title = checkedHome === false ? "已点赞，收尾待确认" : "今日好友点赞已完成";
-      hint = checkedHome === false ? "已确认按钮变灰，但未确认回到主页。" : "已点赞并返回主页。";
+      hint = checkedHome === false ? "已确认按钮变灰，但未确认回到主页。" : "今日好友点赞已完成：已点赞并返回主页。";
       state = checkedHome === false ? "已点赞 · 收尾待确认" : "已完成"; cls = checkedHome === false ? "is-warn" : "is-done";
     } else {
-      title = "今日好友点赞已处理"; hint = "今日已完成。"; state = "已完成"; cls = "is-done";
+      hint = "今日好友点赞已处理。"; state = "已完成"; cls = "is-done";
     }
   } else {
     failedToday = !!(latest && latest.local_date === today && latest.status === "failed");
     if (failedToday) {
-      title = "上次好友点赞未完成";
-      hint = `未确认成功：${latest.error || latest.verification || "画面条件不满足"}。可重试。`;
+      hint = `上次未完成：${latest.error || latest.verification || "画面条件不满足"}。可重试。`;
       state = "上次失败 · 可重试"; cls = "is-warn";
     }
   }
-  if (busy && !running) { state = "设备任务占用中"; cls = "is-idle"; }
-  friendLikeDom.title.textContent = title;
+  if (busy && !running) { state = "设备任务占用中"; cls = "is-idle"; hint = "当前有其它任务执行，完成后再点赞。"; }
   friendLikeDom.hint.textContent = hint;
   friendLikeDom.state.textContent = state;
   friendLikeDom.state.className = `signin-state ${cls}`;
@@ -1005,6 +1122,58 @@ function renderFriendLike() {
     const ev = r.data && r.data.evidence ? r.data.evidence.length : 0;
     const home = r.data && r.data.home_verified ? " · 已确认回主页" : (["verified_liked", "already_liked"].includes(r.status) ? " · 回主页未确认" : "");
     return `<div class="signin-run"><div class="signin-run-top"><b>${esc(r.local_date || "—")} · ${esc(labels[r.status] || r.status)}</b><span>${esc(result)}</span></div><small>#${esc(r.task_id)} · ${esc(formatTime(r.finished_at || r.started_at, true))} · ${esc(r.verification || "pending")}${ev ? ` · 留证 ${ev} 张` : ""}${home}</small></div>`;
+  }).join("") : `<p class="signin-empty">暂无记录</p>`;
+}
+
+function renderCourtyard() {
+  if (!overview || !courtyardDom.view) return;
+  const info = overview.courtyard || {};
+  const records = info.history || [];
+  const active = overview.active_task || null;
+  const running = !!active && active.feature === "courtyard";
+  const busy = !!active;
+  const latest = info.latest_run || records[0] || null;
+  const valueRun = records.find((r) => r.play_coin !== null && r.play_coin !== undefined && r.create_coin !== null && r.create_coin !== undefined) || null;
+  let state = "待执行", cls = "is-idle";
+  let hint = "进入创作关卡，只核对游玩币与创作币后返回。";
+  if (running) {
+    hint = "正在竞技矩形框内定位创意庭院并进入创作关卡…";
+    state = active.status === "cancel_requested" ? "等待安全收尾" : "执行中"; cls = "is-run";
+  } else if (busy) {
+    hint = "当前有其它任务执行，完成后再核对。";
+    state = "设备任务占用中"; cls = "is-idle";
+  } else if (latest && latest.status === "verified") {
+    hint = `最近读取 ${formatTime(latest.finished_at || latest.started_at, true)} · 已确认回到稳定主页。`;
+    state = "已核对"; cls = "is-done";
+  } else if (latest && latest.status === "read_ok_home_unverified") {
+    hint = "已读到游玩币与创作币，但未确认回到稳定主页；可重试。";
+    state = "已读取 · 回主页待确认"; cls = "is-warn";
+  } else if (latest && latest.status === "failed") {
+    hint = `上次未读到：${latest.error || latest.verification || "画面条件不满足"}。可重试。`;
+    state = "上次失败 · 可重试"; cls = "is-warn";
+  } else if (latest && latest.status === "running") {
+    hint = "上次读取未正常结束，可重新核对。";
+    state = "上次中断 · 可重试"; cls = "is-warn";
+  }
+  courtyardDom.state.textContent = state;
+  courtyardDom.state.className = `signin-state ${cls}`;
+  courtyardDom.hint.textContent = hint;
+  courtyardDom.button.disabled = busy;
+  courtyardDom.buttonText.textContent = running ? "正在读取两种货币…" : busy ? "设备任务占用中…" : valueRun ? "重新核对货币" : "执行创意庭院签到";
+  courtyardDom.play.textContent = valueRun ? formatCoins(valueRun.play_coin) : "—";
+  courtyardDom.create.textContent = valueRun ? formatCoins(valueRun.create_coin) : "—";
+  const delta = valueRun && valueRun.delta;
+  courtyardDom.playDelta.textContent = valueRun ? (delta ? `较上次 ${signedCoins(delta.play)}` : "首次记录") : "尚未读取";
+  courtyardDom.createDelta.textContent = valueRun ? (delta ? `较上次 ${signedCoins(delta.create)}` : "首次记录") : "尚未读取";
+  const labels = { running: "执行中", verified: "已读取 · 已回主页", read_ok_home_unverified: "已读取 · 回主页待确认", failed: "失败 · 未确认读数" };
+  courtyardDom.history.innerHTML = records.length ? records.map((r) => {
+    const has = r.play_coin !== null && r.play_coin !== undefined && r.create_coin !== null && r.create_coin !== undefined;
+    const summary = has ? `游玩币 ${esc(formatCoins(r.play_coin))} · 创作币 ${esc(formatCoins(r.create_coin))}` : "未记为有效读数";
+    const d = r.delta;
+    const deltaText = has ? (d ? `较上次 游玩币 ${esc(signedCoins(d.play))} / 创作币 ${esc(signedCoins(d.create))}` : "首次记录") : "未确认";
+    const ev = r.data && r.data.evidence ? r.data.evidence.length : 0;
+    const home = r.data && r.data.home_verified === true ? " · 已确认回主页" : (r.status === "read_ok_home_unverified" ? " · 回主页未确认" : "");
+    return `<div class="signin-run courtyard-run"><div class="signin-run-top"><b>${esc(r.local_date || "—")} · ${esc(labels[r.status] || r.status)}</b><span>${summary}</span></div><small>#${esc(r.task_id)} · ${esc(formatTime(r.finished_at || r.started_at, true))} · ${deltaText}${ev ? ` · 留证 ${ev} 张` : ""}${home}</small></div>`;
   }).join("") : `<p class="signin-empty">暂无记录</p>`;
 }
 
@@ -1027,7 +1196,7 @@ function renderCoinfarm() {
     stateClass = "is-idle";
   } else if (latest) {
     const st = RUN_STATUS[latest.status] || [latest.status, "is-idle"];
-    stateText = latest.status === "completed" ? "已安全结束" : st[0];
+    stateText = latest.status === "completed" ? "已安全结束" : latest.status === "stopped" ? "已停止" : st[0];
     stateClass = latest.status === "failed" ? "is-error" : latest.status === "running" ? "is-error" : "is-done";
   }
   cfDom.heroState.className = `cf-state-pill ${stateClass}`;
@@ -1149,19 +1318,22 @@ function renderCoinfarmTask() {
     // 刚结束时保留最后一次金币任务的完整日志；其他任务运行时也不混入探险流水。
     if (!active && lastTaskView && lastTaskView.feature === "coinfarm") {
       const t = lastTaskView;
-      const safeStopped = t.status === "cancelled" && t.result && t.result.stopped_by_user;
-      const [lab, cls] = safeStopped ? ["已安全停止", "badge-success"] : (TASK_STATUS[t.status] || [t.status, "badge-idle"]);
+      const safeStopped = ["stopped", "cancelled"].includes(t.status) && t.result && t.result.stopped_by_user;
+      const [lab, cls] = safeStopped ? ["已停止", "badge-success"] : (TASK_STATUS[t.status] || [t.status, "badge-idle"]);
       cfDom.badge.className = `task-badge ${cls}`;
       cfDom.badge.textContent = lab;
       cfDom.summary.innerHTML = `<b style="color:#dce8d5;font-weight:600">${esc(taskTitle(t))}</b> · <span style="font-family:var(--num);font-size:10px;color:#779486">#${esc(t.id)}</span>`;
       const pct = safeStopped ? 100 : Math.max(0, Math.min(100, Number(t.progress) || 0));
       cfDom.bar.style.width = `${pct}%`;
       cfDom.bar.className = `progress-fill ${(t.status === "failed" || (t.status === "cancelled" && !safeStopped)) ? "is-failed" : (t.status === "succeeded" || safeStopped) ? "is-success" : ""}`;
-      cfDom.step.textContent = safeStopped ? "已在本轮稳定点暂停并返回功夫世界地图" : (t.current_step || lab);
+      const stoppedRounds = Number(t.result && t.result.completed_rounds) || 0;
+      const stoppedGain = t.result ? signedCoins(t.result.coins_gained) : "—";
+      cfDom.step.textContent = safeStopped ? `已停止 · 已完成 ${stoppedRounds} 轮 · ${stoppedGain} 金币` : (t.current_step || lab);
       cfDom.percent.textContent = `${Math.round(pct)}%`;
       const events = t.events || [];
       paintCoinfarmLog(t, events);
       if (t.status === "failed" && t.error) cfDom.summary.innerHTML += `<div style="margin-top:6px;color:#ffa59a;line-height:1.65">${esc(t.error)}</div>`;
+      if (safeStopped) cfDom.summary.innerHTML += `<div style="margin-top:6px;color:#bfe8d1;line-height:1.65">已停止 · 已完成 ${stoppedRounds} 轮 · ${stoppedGain} 金币</div>`;
       cfDom.cancel.hidden = true;
       return;
     }
@@ -1629,7 +1801,9 @@ function renderAll() {
   renderPlanner();
   renderSignin();
   renderFriendLike();
+  renderCourtyard();
   if (activityTasks.length) renderActivityList();
+  if (dom.loginPicker && !dom.loginPicker.hidden) renderLoginPicker();
 }
 
 async function refreshData(silent = true) {
@@ -1778,6 +1952,12 @@ async function requestFriendLike() {
   await submitTask("/api/friend-like/run", {}, "已提交好友点赞：稳定主页 → 日常 → 好友 → 一键点赞；可点才点，已变灰不重复，完成后确认回主界面。");
 }
 
+async function requestCourtyard() {
+  if (!overview || overview.active_task) return;
+  courtyardDom.button.disabled = true;
+  await submitTask("/api/courtyard/run", {}, "已提交创意庭院签到：主界面→竞技→矩形框内实时定位创意庭院→读取游玩币/创作币→右上角×返回主页。");
+}
+
 function resetFilters() {
   currentFilter = "all"; currentWorld = "all"; searchTerm = ""; dom.search.value = "";
   renderAll();
@@ -1787,8 +1967,25 @@ function bindEvents() {
   dom.btnRefresh.addEventListener("click", requestScan);
   dom.btnOpenGame.addEventListener("click", () => {
     if (overview && overview.active_task) return;
-    submitTask("/api/system/open-game", {}, "已提交启动 / 接管游戏：正在检查并恢复到稳定主界面，进度可在执行流水查看。");
+    openLoginPicker();
   });
+  if (dom.loginMethods) {
+    dom.loginMethods.addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-login-method]");
+      if (!btn || btn.disabled) return;
+      loginChoice = btn.dataset.loginMethod;
+      renderLoginPicker();
+      const picked = [...dom.loginMethods.querySelectorAll("[data-login-method]")]
+        .find((el) => el.dataset.loginMethod === loginChoice);
+      if (picked) picked.focus();
+    });
+    dom.loginConfirm.addEventListener("click", confirmLoginPicker);
+    dom.loginCancel.addEventListener("click", () => closeLoginPicker());
+    dom.loginClose.addEventListener("click", () => closeLoginPicker());
+    dom.loginPicker.addEventListener("click", (e) => {
+      if (e.target === dom.loginPicker && !loginSubmitBusy) closeLoginPicker();
+    });
+  }
   dom.btnStart.addEventListener("click", requestStart);
   adventureTabBoard = $("#advTabBoard");
   adventureTabPlanner = $("#advTabPlanner");
@@ -1995,6 +2192,7 @@ function bindEvents() {
   plannerDom.cancel.addEventListener("click", () => plannerAction("cancel", "计划已取消；已经出发的探险仍在游戏里，不会撤销。"));
   signinDom.button.addEventListener("click", requestSignin);
   friendLikeDom.button.addEventListener("click", requestFriendLike);
+  if (courtyardDom.button) courtyardDom.button.addEventListener("click", requestCourtyard);
   cfDom.start.addEventListener("click", requestCoinfarmStart);
   cfDom.stop.addEventListener("click", requestCoinfarmCancel);
   cfDom.cancel.addEventListener("click", requestCoinfarmCancel);
@@ -2069,7 +2267,9 @@ function bindEvents() {
   dom.btnClearSelection.addEventListener("click", () => { selected.clear(); renderWorlds(true); renderAll(); });
   $$(".nav-item.is-planned").forEach((btn) => btn.addEventListener("click", () => toast(btn.dataset.soon || "该功能位已预留。", "info")));
   document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && plannerDom.picker && !plannerDom.picker.hidden) {
+    if (e.key === "Escape" && dom.loginPicker && !dom.loginPicker.hidden) {
+      if (!loginSubmitBusy) closeLoginPicker();
+    } else if (e.key === "Escape" && plannerDom.picker && !plannerDom.picker.hidden) {
       closePlannerPicker();
     } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
       if (currentView === "activity") {
@@ -2088,7 +2288,7 @@ function bindEvents() {
 async function init() {
   let savedView = null;
   try { savedView = localStorage.getItem("pvz-console-view"); } catch (err) { /* ignore */ }
-  const validViews = ["adventure", "coinfarm", "signin", "friend_like", "activity"];
+  const validViews = ["adventure", "coinfarm", "daily", "signin", "friend_like", "courtyard", "activity"];
   const hashView = validViews.includes(location.hash.slice(1)) ? location.hash.slice(1) : null;
   currentView = hashView || (validViews.includes(savedView) ? savedView : "coinfarm");
   adventureTabBoard = $("#advTabBoard");
@@ -2101,8 +2301,13 @@ async function init() {
   await refreshData(false);
   if (!overview) {
     toast("未能读取本地服务。请确认已运行 run_web.bat，并刷新本页。", "error");
-  } else if (overview.environment && overview.environment.mumu_found === false) {
-    toast("未找到 MuMu 模拟器 12。请运行环境诊断 tools\\doctor.py，或在 config.json 填写 MuMu 的安装位置。", "error");
+  } else {
+    if (overview.environment && overview.environment.mumu_found === false) {
+      toast("未找到 MuMu 模拟器 12。请运行环境诊断 tools\\doctor.py，或在 config.json 填写 MuMu 的安装位置。", "error");
+    }
+    let loginPromptDismissed = false;
+    try { loginPromptDismissed = sessionStorage.getItem("pvz-login-prompt-dismissed") === "1"; } catch (err) { /* ignore */ }
+    if (!overview.active_task && !loginPromptDismissed && loginMethodList().length) openLoginPicker();
   }
   setInterval(() => { if (!document.hidden) refreshData(true); }, 1400);
 }

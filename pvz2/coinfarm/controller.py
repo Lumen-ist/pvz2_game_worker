@@ -23,6 +23,7 @@ from PIL import Image
 
 from ..errors import StepError
 from ..context import ROOT
+from ..popups import find_close_controls
 from .vision import CoinfarmVision
 
 
@@ -34,6 +35,28 @@ class TriggerMissedError(CoinfarmError):
     """开战已进入普通战斗，但首轮扫币完全没有金币入账；可安全重开本轮。"""
 
     pass
+
+
+class CoinfarmGameGoneError(CoinfarmError):
+    """游戏进程已退出（崩溃或被关闭），可重新打开后继续尝试。"""
+
+    pass
+
+
+class CoinfarmInterruptedError(CoinfarmError):
+    """用户切出/误触模拟器，游戏进程仍在但已不在前台；不得继续盲点。"""
+
+    pass
+
+
+class CoinfarmWorldLockedError(CoinfarmError):
+    """目标功夫世界在当前账号尚未解锁，金币工坊无法执行。"""
+
+    pass
+
+
+class _StopRequested(Exception):
+    """内部控制流：当前处于可立即返回地图的安全点，停止本轮/重试。"""
 
 
 def plan_galaxy_route(start: int, target: int = 3, count: int = 18) -> dict:
@@ -57,11 +80,14 @@ class CoinfarmController:
     def __init__(self, ctx, cfg: dict, *, log: Callable | None = None,
                  should_stop: Callable[[], bool] | None = None,
                  on_progress: Callable | None = None,
-                 starting_balance: int | None = None):
+                 starting_balance: int | None = None,
+                 on_checkpoint: Callable | None = None):
         self.ctx = ctx
+        self.app_cfg = cfg
         self.cfg = cfg.get("coinfarm", {})
         self.ui = self.cfg["ui"]
         self.vision = CoinfarmVision()
+        self.package = str((cfg.get("game") or {}).get("package") or "")
         base_log = log or ctx.log
 
         def emit(message, level="info", data=None):
@@ -73,6 +99,7 @@ class CoinfarmController:
         self.log = emit
         self.should_stop = should_stop or (lambda: False)
         self.on_progress = on_progress or (lambda p, s: None)
+        self.on_checkpoint = on_checkpoint or (lambda result: None)
         # starting_balance 仅保留为旧调用兼容参数，绝不再拿历史账本当本次起点。
         # 每次 run 开始都会先回主世界地图，实时 OCR 顶部余额并重置 last_known_balance。
         self.last_known_balance: int | None = None
@@ -80,6 +107,16 @@ class CoinfarmController:
         self.in_pause_menu = False
         self.round_deadline: float | None = None
         self.round_no: int = 0
+        self.last_result: dict | None = None
+        self._records: list[dict] = []
+        self._completed = 0
+        self._lineup_info: dict = {"prepared": False, "reused_saved": False, "filled_count": 0}
+        self._exit_info: dict = {}
+        self._stopped_by_user = False
+        self._run_t0 = time.monotonic()
+        self._requested_rounds = 0
+        self._crash_recoveries = 0
+        self._stop_checks_suspended = False
 
     # ------------------------------------------------------------ primitives
 
@@ -89,6 +126,7 @@ class CoinfarmController:
         return self.ctx.rgb().copy()
 
     def _tap(self, x, y, why=""):
+        self._assert_game_active()
         self.ctx.adb.tap(int(x), int(y))
 
     def _shell(self, script: str, timeout=40):
@@ -103,6 +141,92 @@ class CoinfarmController:
         except Exception:
             return ""
 
+    # ---------------------------------------------------------- safety helpers
+
+    def _raise_if_stop(self):
+        if not self._stop_checks_suspended and self.should_stop():
+            raise _StopRequested("用户请求停止金币工坊")
+
+    def _assert_game_active(self):
+        """区分游戏崩溃与用户切出；对没有设备方法的离线假对象保持兼容。"""
+        adb = getattr(self.ctx, "adb", None)
+        focus_fn = getattr(adb, "current_focus", None)
+        if not self.package or not callable(focus_fn):
+            return
+        focus = ""
+        try:
+            focus = str(focus_fn() or "")
+        except Exception:
+            # 查询失败交给后续截图/OCR 的既有超时处理，不凭一次查询误判崩溃。
+            return
+        if self.package in focus:
+            return
+        pid = ""
+        pidof = getattr(adb, "pidof", None)
+        if callable(pidof):
+            try:
+                pid = str(pidof(self.package) or "").strip()
+            except Exception:
+                pid = ""
+        if not pid:
+            raise CoinfarmGameGoneError(
+                f"检测到游戏进程已退出（崩溃或被关闭），当前焦点={focus or '未知'}"
+            )
+        raise CoinfarmInterruptedError(
+            "用户中断/离开游戏：游戏仍在运行但已不在前台（可能手动切出或误触了模拟器）；"
+            f"已停止操作并保留现场，当前焦点={focus or '未知'}"
+        )
+
+    def _build_result(self) -> dict:
+        before = self.run_baseline
+        after = self.last_known_balance
+        return {
+            "world": "功夫世界", "level": 18,
+            "lineup": dict(self._lineup_info),
+            "requested_rounds": self._requested_rounds,
+            "completed_rounds": self._completed,
+            "stopped_by_user": self._stopped_by_user,
+            "rounds": list(self._records),
+            "elapsed_seconds": round(time.monotonic() - self._run_t0, 2),
+            "coin_balance_before": before,
+            "coin_balance_after": after,
+            "coins_gained": (after - before) if after is not None and before is not None else None,
+            "baseline_source": "main_world_map_live_ocr_at_run_start",
+            "deck_checked_once_at_start": True,
+            "exit": dict(self._exit_info),
+            "crash_recoveries": self._crash_recoveries,
+        }
+
+    def _checkpoint(self) -> dict:
+        """把当前已完成轮次/余额做成可落库快照；异常失败也保留真实成果。"""
+        result = self._build_result()
+        self.last_result = result
+        try:
+            self.on_checkpoint(dict(result))
+        except Exception as exc:
+            self.log(f"  ⚠ 保存金币任务阶段进度失败：{exc}", level="warning")
+        return result
+
+    def _sync_balance_after_crash(self):
+        """重开游戏回到地图后以地图顶部实时余额对账，不改写本次原始基线。"""
+        reading, _ = self._read_map_balance_checked()
+        if reading is None or reading.value is None:
+            self.log(
+                "  ⚠ 游戏重新打开后主世界顶部金币暂未识别；保留上次已验证余额，后续读数会自然累计对账",
+                level="warning",
+            )
+            return None
+        old = self.last_known_balance
+        self.last_known_balance = int(reading.value)
+        if self.run_baseline is None:
+            self.run_baseline = int(reading.value)
+        self.log(
+            f"  ♻ 游戏重开后余额对账：主世界实读 {reading.text}（{reading.value}），"
+            f"崩溃前记账余额 {old if old is not None else '未知'}",
+            level="success",
+        )
+        return reading
+
     def _read_map_balance_checked(self, *, minimum: int | None = None,
                                   expected: int | None = None,
                                   tries: int | None = None):
@@ -113,6 +237,8 @@ class CoinfarmController:
         rgb = None
         first_ok = None
         for i in range(max(1, tries)):
+            self._raise_if_stop()
+            self._assert_game_active()
             rgb = self.frame()
             reading = self.vision.read_map_balance(rgb)
             last = reading
@@ -149,6 +275,8 @@ class CoinfarmController:
         deadline = time.monotonic() + timeout
         rgb = None
         while True:
+            self._raise_if_stop()
+            self._assert_game_active()
             rgb = self.frame()
             if predicate(rgb):
                 return rgb
@@ -168,6 +296,8 @@ class CoinfarmController:
         """提示出现只代表进入过渡；奶油色弹窗、按钮和触控层稳定后再点，防触摸穿透开详情。"""
         rgb = self._wait_for(self._is_real_continue_prompt, timeout, desc, interval=0.2)
         time.sleep(float(self.cfg.get("continue_settle_seconds", 0.6)))
+        self._raise_if_stop()
+        self._assert_game_active()
         rgb = self.frame()
         if self._is_real_continue_prompt(rgb):
             self._tap(*self.ui["continue"], why="提示稳定后点击继续")
@@ -194,6 +324,8 @@ class CoinfarmController:
         last_filled = None
         last_button = None
         while time.monotonic() < deadline:
+            self._raise_if_stop()
+            self._assert_game_active()
             rgb = self.frame()
             last_title = self.vision.match(rgb, "chooser_title")[0]
             filled = self.vision.deck_filled_count(rgb)
@@ -233,72 +365,179 @@ class CoinfarmController:
             time.sleep(1.45)
         return None
 
-    def _navigate_galaxy_to_kungfu(self):
-        """从任意初始世界快速定位功夫世界。
+    def _wait_galaxy_stable(self, timeout: float, *, changed_from: int | None = None):
+        """等到绿点索引/横坐标连续若干帧不再变化；滑动后不把原页误当成新页。"""
+        samples = max(2, int(self.cfg.get("galaxy_stable_samples", 3)))
+        interval = float(self.cfg.get("galaxy_stable_interval_seconds", 0.18))
+        tolerance = float(self.cfg.get("galaxy_stable_pixel_tolerance", 2.5))
+        deadline = time.monotonic() + timeout
+        last_idx, last_x, streak = None, None, 0
+        seen, dot = None, None
+        while time.monotonic() < deadline:
+            self._assert_game_active()
+            rgb = self.frame()
+            idx, x = self.vision.galaxy_index(rgb)
+            seen, dot = idx, x
+            if (idx is not None and idx == last_idx and last_x is not None
+                    and x is not None and abs(float(x) - float(last_x)) <= tolerance):
+                streak += 1
+            elif idx is not None:
+                streak = 1
+            else:
+                streak = 0
+            last_idx, last_x = idx, x
+            if (streak >= samples
+                    and (changed_from is None or idx != changed_from)):
+                return idx, dot
+            time.sleep(interval)
+        return seen, dot
 
-        星系是一条首尾相接的18页环形轮盘（0神秘埃及..3功夫世界..17月球基地）。
-        底部唯一绿色点的横坐标每页相差约45px；读出当前页号后可一次算准方向与
-        格数并选择顺时针/逆时针中更短的一侧，最多9步（全局平均4.5步）。仍是一格一次慢滑并等到指示点/中心模板确认，
-        不使用会漏页的快速连滑。
-        """
-        order = self.cfg.get("galaxy_order") or []
-        target = int(self.cfg.get("galaxy_target_index", 2))
+    def _clear_galaxy_popups(self, rgb):
+        """导航前只关闭已经通过橙色圆底+奶黄X校验的弹窗；不猜未知界面。"""
+        attempts = max(0, int(self.cfg.get("galaxy_popup_dismiss_count", 3)))
+        settle = float(self.cfg.get("galaxy_popup_settle_seconds", 0.9))
+        for _ in range(attempts):
+            controls = find_close_controls(rgb)
+            if not controls:
+                break
+            control = controls[0]
+            self.log(
+                f"  🧹 星系导航前检测到已识别公告/活动弹窗，先关闭控件 @({control.x},{control.y})（评分{control.score:.2f}）",
+                level="warning",
+            )
+            self._tap(control.x, control.y, why="金币导航前关闭已识别弹窗")
+            time.sleep(settle)
+            self._assert_game_active()
+            rgb = self.frame()
+        return rgb
+
+    def _galaxy_page_visible(self, rgb) -> bool:
+        detector = getattr(self.vision, "galaxy_page_visible", None)
+        return bool(detector(rgb)) if callable(detector) else False
+
+    def _open_galaxy_for_navigation(self):
+        """确认进入真正星系页后才做索引识别，避免把公告遮挡误报成绿点识别失败。"""
+        open_timeout = float(self.cfg.get("galaxy_open_timeout_seconds", 6.0))
         rgb = self.frame()
-        idx, dot_x = self.vision.galaxy_index(rgb)
-        if idx is None:
+        idx, dot = self.vision.galaxy_index(rgb)
+        for attempt in range(2):
+            if idx is not None:
+                break
+            rgb = self._clear_galaxy_popups(rgb)
+            rgb = self.frame()
+            idx, dot = self.vision.galaxy_index(rgb)
+            if idx is not None:
+                break
+            if self._galaxy_page_visible(rgb):
+                shot = self._save("coinfarm_galaxy_index_unreadable")
+                raise CoinfarmError(
+                    f"星系页已打开，但读不到底部唯一绿色指示点（dot_x={dot}）；现场：{shot}"
+                )
             self._tap(*self.ui["galaxy"], why="打开星系")
-            deadline = time.monotonic() + 6.0
-            while time.monotonic() < deadline:
-                time.sleep(0.25)
-                rgb = self.frame()
-                idx, dot_x = self.vision.galaxy_index(rgb)
-                if idx is not None:
-                    break
-        if idx is None:
-            shot = self._save("coinfarm_galaxy_index_unreadable")
-            raise CoinfarmError(f"打不开星系或读不到底部世界指示点（dot_x={dot_x}）；现场：{shot}")
-        start = idx
-        start_name = order[idx] if idx < len(order) else f"#{idx}"
-        count = len(order) or 18
-        target %= count
-        # 实测：手指从右向左划过中心（大 x→小 x）→ 绿点右移一格、索引+1；
-        # 手指从左向右划（小 x→大 x）→ 索引-1。两端首尾相连。
-        route = plan_galaxy_route(idx, target, count)
-        plus_steps, minus_steps = route["plus_steps"], route["minus_steps"]
-        direction, needed = route["direction"], route["steps"]
-        self.log(
-            f"  🌌 星系定位：初始世界「{start_name}」索引 {idx}/17（绿点x={dot_x:.1f}），"
-            f"目标「功夫世界」索引 {target}；正卷{plus_steps}步/倒卷{minus_steps}步，"
-            f"取较短的{'手指向左划' if direction == 'plus' else '手指向右划'} {needed} 步"
-        )
-        sw = self.ui["galaxy_swipe"]
-        step_timeout = float(self.cfg.get("galaxy_step_timeout_seconds", 4.0))
-        steps = 0
-        while idx != target:
-            expected = (idx + 1) % count if direction == "plus" else (idx - 1) % count
-            if direction == "plus":  # 手指向左划：x 从大到小，索引+1
-                self._swipe(sw[0], sw[1], sw[2], sw[3], sw[4])
-            else:                    # 手指向右划：x 从小到大，索引-1
-                self._swipe(sw[2], sw[1], sw[0], sw[3], sw[4])
-            steps += 1
-            deadline = time.monotonic() + step_timeout
-            seen = idx
+            deadline = time.monotonic() + open_timeout
             while time.monotonic() < deadline:
                 time.sleep(0.22)
                 rgb = self.frame()
-                seen, dot = self.vision.galaxy_index(rgb)
-                if seen == expected:
+                idx, dot = self.vision.galaxy_index(rgb)
+                if idx is not None:
                     break
-            if seen != expected:
+            if idx is not None:
+                break
+            # 点击后冒出的活动/公告弹窗也先清掉，再给第二次打开机会；未知遮挡不盲点。
+            if not find_close_controls(rgb) and attempt == 1:
+                break
+        if idx is None:
+            shot = self._save("coinfarm_galaxy_open_failed")
+            rgb = self.frame()
+            if self._galaxy_page_visible(rgb):
+                raise CoinfarmError(
+                    f"星系页已打开，但读不到底部唯一绿色指示点（dot_x={dot}）；现场：{shot}"
+                )
+            raise CoinfarmError(
+                f"未能打开星系页面（可能被未识别的弹窗遮挡），未误报为绿点识别失败；现场：{shot}"
+            )
+        idx, dot = self._wait_galaxy_stable(
+            float(self.cfg.get("galaxy_initial_settle_timeout_seconds", 3.0)),
+        )
+        if idx is None:
+            shot = self._save("coinfarm_galaxy_index_unstable")
+            raise CoinfarmError(f"星系底部指示点未稳定，无法确认当前世界索引（dot_x={dot}）；现场：{shot}")
+        return idx, dot
+
+    def _navigate_galaxy_to_kungfu(self):
+        """从任意初始世界按真实停稳位置逐格定位功夫世界；滑动偏离时重新规划。"""
+        order = self.cfg.get("galaxy_order") or []
+        target = int(self.cfg.get("galaxy_target_index", 2))
+        count = len(order) or 18
+        target %= count
+        idx, dot_x = self._open_galaxy_for_navigation()
+        start = idx
+        start_name = order[idx] if idx < len(order) else f"#{idx}"
+        route = plan_galaxy_route(idx, target, count)
+        self.log(
+            f"  🌌 星系定位：初始世界「{start_name}」索引 {idx}/17（绿点x={dot_x:.1f}），"
+            f"目标「功夫世界」索引 {target}；正卷{route['plus_steps']}步/倒卷{route['minus_steps']}步，"
+            f"取较短的{'手指向左划' if route['direction'] == 'plus' else '手指向右划'} {route['steps']} 步"
+        )
+        gentle = self.ui["galaxy_swipe"]
+        retry = self.ui.get("galaxy_swipe_retry") or gentle
+        step_timeout = float(self.cfg.get("galaxy_step_timeout_seconds", 4.0))
+        max_swipes = max(1, int(self.cfg.get("galaxy_max_swipes", 32)))
+        moves = 0
+        swipes = 0
+        same_page_retries = 0
+        while idx != target:
+            if swipes >= max_swipes:
+                shot = self._save("coinfarm_galaxy_route_exhausted")
+                raise CoinfarmError(f"星系定位滑动{swipes}次仍未到功夫世界（当前索引{idx}）；现场：{shot}")
+            route = plan_galaxy_route(idx, target, count)
+            direction = route["direction"]
+            swipe = retry if same_page_retries else gentle
+            if direction == "plus":  # 手指向左：x 大→小，索引+1
+                self._swipe(swipe[0], swipe[1], swipe[2], swipe[3], swipe[4])
+            else:
+                self._swipe(swipe[2], swipe[1], swipe[0], swipe[3], swipe[4])
+            swipes += 1
+            from_idx = idx
+            actual, dot = self._wait_galaxy_stable(step_timeout, changed_from=from_idx)
+            if actual == from_idx:
+                if same_page_retries == 0:
+                    same_page_retries = 1
+                    self.log(
+                        f"  ⚠ 星系慢滑后仍停在原页「{order[from_idx] if from_idx < len(order) else from_idx}」索引{from_idx}；用回退滑动参数再试一次",
+                        level="warning",
+                    )
+                    continue
                 shot = self._save("coinfarm_galaxy_step_failed")
                 raise CoinfarmError(
-                    f"星系慢滑一格后索引未按预期变化：期望 {expected}，读到 {seen}（x={dot}）；现场：{shot}"
+                    f"星系慢滑两次均未离开原页索引{from_idx}（绿点x={dot}）；现场：{shot}"
                 )
-            idx = seen
-            self.log(f"    星系第{steps}步：{'手指向左划' if direction == 'plus' else '手指向右划'}慢滑 → 「{order[idx] if idx < len(order) else idx}」索引{idx}")
+            if actual is None:
+                shot = self._save("coinfarm_galaxy_index_unstable")
+                raise CoinfarmError(f"星系滑动后绿点未稳定到有效停靠位置（dot_x={dot}）；现场：{shot}")
+            same_page_retries = 0
+            moves += 1
+            expected = (from_idx + 1) % count if direction == "plus" else (from_idx - 1) % count
+            if actual != expected:
+                self.log(
+                    f"  ⚠ 星系滑动实际停在「{order[actual] if actual < len(order) else actual}」索引{actual}，"
+                    f"与预估{expected}不同；按真实停稳位置重新规划路线",
+                    level="warning", data={"from": from_idx, "expected": expected, "actual": actual},
+                )
+            idx = actual
+            self.log(
+                f"    星系第{moves}步：{'手指向左划' if direction == 'plus' else '手指向右划'}慢滑 → "
+                f"「{order[idx] if idx < len(order) else idx}」索引{idx}"
+            )
+        rgb = self.frame()
+        locked = getattr(self.vision, "galaxy_locked", None)
+        if callable(locked) and locked(rgb):
+            shot = self._save("coinfarm_kungfu_world_locked")
+            raise CoinfarmWorldLockedError(
+                f"当前账号功夫世界未解锁，请先解锁功夫世界第18天后再开始金币工坊；现场：{shot}"
+            )
         # 18格绿点横坐标是主判据（逐格标定）；中心大岛模板包含云/粒子/高亮动画，
         # 到站后刚停稳时可能只有0.35~0.87，不能因动画帧误判成“不是功夫世界”。
-        # 到站后短暂轮询等模板恢复；若始终偏低但绿点仍是目标索引，则记录警告并以索引为准。
         settle_timeout = float(self.cfg.get("galaxy_settle_timeout_seconds", 2.5))
         settle_deadline = time.monotonic() + settle_timeout
         min_score = float(self.cfg.get("galaxy_center_min_score", 0.86))
@@ -322,7 +561,7 @@ class CoinfarmController:
             )
         if confirmed:
             self.log(
-                f"  ✅ 星系共18个世界；从「{start_name}」仅{steps}步居中「功夫世界」"
+                f"  ✅ 星系共18个世界；从「{start_name}」共滑动{swipes}次后居中「功夫世界」"
                 f"（绿点索引{target}，中心模板分 {score:.2f}）"
             )
         else:
@@ -336,11 +575,14 @@ class CoinfarmController:
         self._tap(*self.ui["world_enter"], why="进入功夫世界")
         time.sleep(2.0)
 
-    def ensure_level18_on_map(self):
+    def ensure_level18_on_map(self, *, refresh_baseline: bool = True):
         rgb = self.frame()
         score, center = self.vision.map_node18(rgb)
         if score >= 0.72 and center is not None:
-            self._refresh_run_baseline()
+            if refresh_baseline:
+                self._refresh_run_baseline()
+            else:
+                self._sync_balance_after_crash()
             return center
         # 不在当前视野：先从星系保证选中功夫世界，再沿地图向左拖动寻找18关。
         self.log("  [导航] 当前视野没有第18关，经星系选择功夫世界")
@@ -348,7 +590,10 @@ class CoinfarmController:
         for direction in ("left", "right"):
             center = self._find_node18(direction=direction, tries=9)
             if center:
-                self._refresh_run_baseline()
+                if refresh_baseline:
+                    self._refresh_run_baseline()
+                else:
+                    self._sync_balance_after_crash()
                 return center
         shot = self._save("coinfarm_node18_not_found")
         raise CoinfarmError(f"功夫世界地图上未找到第18关节点；现场：{shot}")
@@ -579,6 +824,8 @@ class CoinfarmController:
         button_deadline = time.monotonic() + 3.0
         ready_button = False
         while time.monotonic() < button_deadline:
+            self._raise_if_stop()
+            self._assert_game_active()
             probe = self.frame()
             if self.vision.is_purple_button(probe, (1565, 955, 1900, 1050), 0.24):
                 ready_button = True
@@ -606,6 +853,8 @@ class CoinfarmController:
         if left != float("inf"):
             settle = min(settle, max(0.0, left - 6.0))
         time.sleep(settle)
+        self._raise_if_stop()
+        self._assert_game_active()
 
     def _round_left(self) -> float:
         return float("inf") if self.round_deadline is None else self.round_deadline - time.monotonic()
@@ -913,18 +1162,22 @@ class CoinfarmController:
         rejected_all = []
         before_round = self.last_known_balance
         yield_cap = int(cfg.get("round_yield_cap", 5000))
+        # 一次“完成轮”可能经历了多次漏中重试，期间实际到账会累计。5,000只描述正常单次金色收益，
+        # 不能再用作“相对本轮起点最多只能涨5,000”的硬上限，否则会把真实到账误判成OCR异常。
+        max_retry_gain = yield_cap * (1 + int(cfg.get("max_golden_trigger_retries", 8)))
 
         def plausible(r):
-            """金币条会出现逐位滚动/淡入；相对本轮起点明显缺位或超上限的读数不是终值。"""
+            """按完整性过滤滚动半截读数；允许重试期间累计多轮真实收益。"""
             if not r.present or r.value is None:
                 return False
             if before_round is None:
                 return True
             delta = int(r.value) - int(before_round)
-            return 0 <= delta <= yield_cap
+            return 0 <= delta <= max_retry_gain
 
         round_limit = self.round_deadline if self.round_deadline is not None else float("inf")
         for cycle in range(1, max_cycles + 1):
+            self._assert_game_active()
             # 一轮总预算默认60s：不再启动一个注定跨过边界的3.5s划屏周期，给暂停留余量。
             if round_limit != float("inf") and round_limit - time.monotonic() < 5.0:
                 self.log(f"  ⚠ 第{round_no}轮接近{self.cfg.get('round_timeout_seconds', 60)}s预算，停止追加收集周期", level="warning")
@@ -933,6 +1186,7 @@ class CoinfarmController:
             total_strokes += strokes
             time.sleep(float(cfg.get("sweep_settle_seconds", 0.12)))
             rgb = self.frame()
+            self._assert_game_active()
             reading = self.vision.read_counter(rgb)
             rejected = []
             if (before_round is not None and reading.present
@@ -1012,6 +1266,7 @@ class CoinfarmController:
                 data=cycles[-1],
             )
             if fail_fast_missed_trigger and cycle == 1 and first is None and last_fp is None:
+                self._assert_game_active()
                 shot = self._save(f"coinfarm_round{round_no:02d}_golden_window_missed")
                 raise TriggerMissedError(
                     f"第 {round_no} 轮首周期19条水平扫线后完全没有金币计数；判定金色增产窗口漏中，准备安全重开本轮。现场：{shot}"
@@ -1049,6 +1304,7 @@ class CoinfarmController:
             deadline = time.monotonic() + float(self.cfg.get("pause_timeout_seconds", 5))
             while time.monotonic() < deadline:
                 time.sleep(0.3)
+                self._assert_game_active()
                 rgb = self.frame()
                 if self.vision.has_pause_menu(rgb):
                     self.in_pause_menu = True
@@ -1061,10 +1317,13 @@ class CoinfarmController:
         raise CoinfarmError(f"点击暂停后未检测到暂停菜单；现场：{shot}")
 
     def _restart_to_chooser(self):
+        self._raise_if_stop()
+        self._assert_game_active()
         self._tap(*self.ui["restart"], why="暂停菜单重新开始")
         self.in_pause_menu = False
         self._tap_continue_when_settled(float(self.cfg.get("prompt_timeout_seconds", 25)), "重开后的通关提示·继续")
         rgb = self._wait_chooser_ready(float(self.cfg.get("chooser_timeout_seconds", 20)), "重开后的选择你的植物")
+        self._raise_if_stop()
         self.log("  🔁 重新开始→继续→选卡标题/卡槽已稳定，确认回到选植物界面（卡组保留，本轮不再重复校验）")
         return rgb
 
@@ -1083,6 +1342,7 @@ class CoinfarmController:
         while time.monotonic() < deadline:
             time.sleep(0.5)
             rgb = self.frame()
+            self._assert_game_active()
             score, center = self.vision.map_node18(rgb)
             if score >= 0.72 and center is not None:
                 break
@@ -1109,6 +1369,191 @@ class CoinfarmController:
 
     # ------------------------------------------------------------ main run
 
+    def _finish_to_map_on_stop(self):
+        """停止后的统一安全收尾：不开始新局、不重试；只处理已确认的界面。"""
+        previous_suspended = self._stop_checks_suspended
+        self._stop_checks_suspended = True
+        try:
+            deadline = time.monotonic() + float(self.cfg.get("stop_cleanup_timeout_seconds", 15.0))
+            while time.monotonic() < deadline:
+                self._assert_game_active()
+                rgb = self.frame()
+                if self.in_pause_menu or self.vision.has_pause_menu(rgb):
+                    self.in_pause_menu = True
+                    return self._exit_to_map()
+                if self._is_real_continue_prompt(rgb):
+                    time.sleep(float(self.cfg.get("continue_settle_seconds", 0.6)))
+                    rgb = self.frame()
+                    if self._is_real_continue_prompt(rgb):
+                        self._tap(*self.ui["continue"], why="停止收尾：通关提示稳定后继续")
+                        self._wait_chooser_ready(
+                            float(self.cfg.get("chooser_timeout_seconds", 20)), "停止收尾后的选择你的植物"
+                        )
+                    continue
+                has_start_wave = getattr(self.vision, "has_start_wave_button", lambda _rgb: False)
+                if (self.vision.has_chooser(rgb) or has_start_wave(rgb)
+                        or self.vision.is_ready_banner(rgb, 0.95)[0]):
+                    self._tap(*self.ui["pause"], why="选植物/准备界面右上暂停（停止收尾）")
+                    pause_deadline = time.monotonic() + float(self.cfg.get("pause_timeout_seconds", 5))
+                    found = False
+                    while time.monotonic() < pause_deadline:
+                        time.sleep(0.25)
+                        probe = self.frame()
+                        if self.vision.has_pause_menu(probe):
+                            found = True
+                            break
+                    if found:
+                        self.in_pause_menu = True
+                        return self._exit_to_map()
+                    continue
+                score, _center = self.vision.map_node18(rgb)
+                if score >= 0.72:
+                    return {"already_on_map": True, "map_score": round(score, 3)}
+                # 已开战的当前局在 _collect_until_stable 返回/抛错前已经完成结算；
+                # 这里只补暂停，不继续收集，更不开启下一局。
+                self._pause()
+                self.in_pause_menu = True
+                return self._exit_to_map()
+            shot = self._save("coinfarm_stop_cleanup_unknown")
+            raise CoinfarmError(
+                f"收到停止请求后仍无法确认安全返回地图的界面，已停止盲点并保留现场：{shot}"
+            )
+        finally:
+            self._stop_checks_suspended = previous_suspended
+
+    def _recover_game_to_chooser(self):
+        """崩溃后重新打开游戏、回地图对账并重新进入第18天选卡页。"""
+        from ..framework.runtime import TaskCancelled
+        from ..modules.open_game import OpenGame
+
+        try:
+            opened = OpenGame(self.ctx).run()
+        except TaskCancelled as exc:
+            raise _StopRequested(str(exc)) from exc
+        if not opened:
+            raise CoinfarmError("重新打开游戏后未能到达稳定主页")
+        self._stop_checks_suspended = False
+        self.in_pause_menu = False
+        self.round_deadline = None
+        self._assert_game_active()
+        self.log("  ♻ 游戏已重新打开到稳定主页，正在返回功夫世界第18天并重试当前进度")
+        center = self.ensure_level18_on_map(refresh_baseline=False)
+        rgb = self._enter_level(center)
+        self.in_pause_menu = False
+        self._assert_game_active()
+        return rgb
+
+    def _execute_round(self, round_no: int, pct: float) -> dict:
+        """执行一轮；漏中仅在仍处于正常游戏前台时重试，停止请求不开启下一局/下一次重试。"""
+        round_start = time.monotonic()
+        self.round_no = round_no
+        golden_retries = []
+        attempt_records = []
+        max_golden_retries = int(self.cfg.get("max_golden_trigger_retries", 2))
+        for attempt_index in range(max_golden_retries + 1):
+            self._raise_if_stop()
+            attempt_started = time.monotonic()
+            self.round_deadline = attempt_started + float(self.cfg.get("round_timeout_seconds", 60.0))
+            if attempt_index == 0:
+                self.log(f"━━━ 第 {round_no} 轮开始 ━━━", level="info")
+            else:
+                self.log(
+                    f"━━━ 第 {round_no} 轮：金色窗口漏中后的第{attempt_index}/{max_golden_retries}次自动重试 ━━━",
+                    level="warning",
+                )
+            self.on_progress(pct, f"第 {round_no} 轮：等待可种植提示" + ("（重试）" if attempt_index else ""))
+            self._start_setup()
+            self._raise_if_stop()
+            self._assert_game_active()
+            trigger = self._burst_and_trigger(round_no)
+            time.sleep(float(self.cfg.get("trigger_verify_seconds", 0.35)))
+            check_rgb = self.frame()
+            still_setup, setup_score = self.vision.is_ready_banner(check_rgb, 0.94)
+            if still_setup:
+                shot = self._save("coinfarm_burst_not_accepted")
+                raise CoinfarmError(
+                    f"逐株确认后画面仍停在可种植准备阶段（提示条分 {setup_score:.2f}），"
+                    f"本次未成功种下；现场：{shot}"
+                )
+            self.on_progress(pct + 2, f"第 {round_no} 轮：强化触发，划屏收集金币")
+            try:
+                collect = self._collect_until_stable(
+                    trigger["trigger_at"], round_no, fail_fast_missed_trigger=True,
+                )
+            except TriggerMissedError as exc:
+                attempt_records.append({
+                    "attempt": attempt_index + 1, "result": "golden_window_missed",
+                    "seconds": round(time.monotonic() - attempt_started, 2),
+                })
+                golden_retries.append({
+                    "attempt": attempt_index + 1, "reason": "first_sweep_no_coin",
+                    "message": str(exc), "seconds": round(time.monotonic() - attempt_started, 2),
+                    "plants_before": trigger.get("verified_plants"),
+                })
+                if self.should_stop():
+                    self.log(
+                        f"  🛑 收到停止请求：第{round_no}轮已经开战的当前局结算不再重试，暂停后返回地图",
+                        level="warning",
+                    )
+                    raise _StopRequested("漏中重试循环收到停止请求")
+                if attempt_index >= max_golden_retries:
+                    raise
+                self.log(
+                    f"  ♻ 第{round_no}轮本次未出现金币爆发（普通阳光局），已保留证据；"
+                    f"安全暂停→重开→回稳定选卡后自动重试，已确认{trigger.get('verified_plants')}株落点不记为失败轮次",
+                    level="warning",
+                )
+                self.on_progress(pct + 3, f"第 {round_no} 轮：漏中金色窗口，自动重开重试")
+                if not self.vision.has_pause_menu(self.frame()):
+                    self._pause()
+                self._raise_if_stop()
+                self._restart_to_chooser()
+                continue
+            attempt_records.append({
+                "attempt": attempt_index + 1, "result": "golden_coin_window_ok",
+                "seconds": round(time.monotonic() - attempt_started, 2),
+            })
+            break
+
+        # 到这里金币已收稳但尚未暂停：此时看实际橙色向日葵（三列15格），不靠输入数猜。
+        after_rgb = self.frame()
+        observed_plants = self.vision.plant_occupancy(
+            after_rgb, cells=[tuple(c) for c in self.cfg["cells"]],
+            threshold=int(self.cfg.get("golden_visual_min_pixels", 1400)),
+        )
+        trigger["plants_observed"] = observed_plants["occupied_count"]
+        trigger["observed_slots"] = observed_plants["occupied"]
+        trigger["observed_pixel_counts"] = observed_plants["pixel_counts"]
+        self.log(
+            f"  🔎 金色结算后独立实测橙色向日葵：{observed_plants['occupied_count']}/{len(self.cfg['cells'])}格"
+            f"（三列目标），金币 {collect['final_counter'] or '?'}",
+            level="success" if observed_plants["occupied_count"] >= 8 else "warning",
+            data={"plants_observed": observed_plants["occupied_count"], "slots": observed_plants["occupied"]},
+        )
+        value = collect["final_value"]
+        before = self.last_known_balance
+        gained = value - before if (value is not None and before is not None) else None
+        if value is not None:
+            self.last_known_balance = value
+        # 确认到账后先落一次余额，后续暂停/重开即使被手动打断也能保留已到账收益。
+        self._checkpoint()
+        self.round_deadline = None
+        self.on_progress(pct + 5, f"第 {round_no} 轮：金币已稳定，暂停结算")
+        self._pause()
+        return {
+            "round": round_no,
+            "duration_seconds": round(time.monotonic() - round_start, 2),
+            "round_budget_seconds": float(self.cfg.get("round_timeout_seconds", 60.0)),
+            "gesture": trigger,
+            "collection": collect,
+            "attempt_records": attempt_records,
+            "golden_retries": golden_retries,
+            "coin_balance_before": before,
+            "coin_balance_after": value,
+            "coins_gained": gained,
+            "counter_text": collect["final_counter"],
+        }
+
     def run(self, rounds: int | None = None) -> dict:
         raw_rounds = self.cfg.get("rounds_default", 0) if rounds is None else rounds
         if isinstance(raw_rounds, bool) or not isinstance(raw_rounds, int):
@@ -1116,231 +1561,218 @@ class CoinfarmController:
         total_rounds = int(raw_rounds)
         if total_rounds < 0 or total_rounds > int(self.cfg.get("rounds_max", 30)):
             raise CoinfarmError(f"rounds 必须是 0（连续直到手动停）或 1..{self.cfg.get('rounds_max', 30)}")
-        t0 = time.monotonic()
-        self.log("金币工坊启动：目标功夫世界第18天，卡组要求原始向日葵→变身茄子→白萝卜")
-        # 新任务不得沿用上一次任务保存在账本里的历史余额（期间可能已消费/领奖）。
+        self._requested_rounds = total_rounds
+        self._records = []
+        self._completed = 0
+        self._exit_info = {}
+        self._stopped_by_user = False
+        self._crash_recoveries = 0
+        self._run_t0 = time.monotonic()
+        self._stop_checks_suspended = False
+        self.round_deadline = None
+        self.in_pause_menu = False
         self.last_known_balance = None
         self.run_baseline = None
-        self.on_progress(4, "定位功夫世界第18天")
-        rgb = self.frame()
-        in_chooser_already = self.vision.has_chooser(rgb)
-        if in_chooser_already:
-            self.log(
-                "  当前已在选植物界面：先安全退回主世界地图，实时重读金币余额作为本次统计起点"
-                "（不沿用上一次任务的旧余额）"
-            )
-            self.on_progress(4.5, "先回主世界地图读取本次起始金币")
-            if not self.vision.has_pause_menu(rgb):
-                self._tap(*self.ui["pause"], why="选植物界面右上暂停（先回地图校准本次起始金币）")
-                pause_deadline = time.monotonic() + float(self.cfg.get("pause_timeout_seconds", 5))
-                while time.monotonic() < pause_deadline:
-                    time.sleep(0.25)
-                    rgb = self.frame()
-                    if self.vision.has_pause_menu(rgb):
-                        self.in_pause_menu = True
-                        break
-                if not self.in_pause_menu:
-                    shot = self._save("coinfarm_start_baseline_pause_not_found")
-                    raise CoinfarmError(
-                        "开始前回地图校准余额：在选植物界面点暂停后未识别到暂停菜单，未盲点返回地图；"
-                        f"现场：{shot}"
-                    )
-            self._exit_to_map()
-            rgb = self.frame()
-        elif self.vision.has_pause_menu(rgb):
-            self.in_pause_menu = True
-            self.log("  当前在暂停菜单：先安全返回主世界地图，实时重读金币余额作为本次统计起点")
-            self._exit_to_map()
-            rgb = self.frame()
-        self.on_progress(5, "在主世界地图实时重读金币余额，重置本次统计起点")
-        center = self.ensure_level18_on_map()
-        if self.run_baseline is None:
-            # ensure_level18_on_map 内已强制重新读取；此处为防御性校验，绝不回退到旧账本。
-            self._refresh_run_baseline()
-        self.on_progress(7, "进入第18天选植物")
-        rgb = self._enter_level(center)
-        lineup_info = {"prepared": False, "reused_saved": False, "filled_count": 0}
-        if not self.should_stop():
-            self.on_progress(8, "检查并准备原始向日葵 / 变身茄子 / 白萝卜卡组")
-            rgb, lineup_info = self._ensure_seed_lineup(rgb)
-            if not lineup_info.get("prepared"):
-                # 新选卡组在 _ensure_seed_lineup 返回前已校验；复用旧卡组在这里补唯一一次启动校验。
-                self._verify_deck(rgb)
-            self.log("  ✅ 启动时卡组校验完成：本次运行仅检查这一次，后续各轮不再重复读卡槽")
-        records = []
-        completed = 0
-        stopped_by_user = False
+        self.last_result = None
+        self.log("金币工坊启动：目标功夫世界第18天，卡组要求原始向日葵→变身茄子→白萝卜")
+        max_recoveries = max(0, int(self.cfg.get("max_crash_recoveries", 1)))
         try:
-            while total_rounds == 0 or completed < total_rounds:
+            while True:
+                try:
+                    return self._run_once(total_rounds, resume=self._crash_recoveries > 0)
+                except CoinfarmGameGoneError as exc:
+                    if self._crash_recoveries >= max_recoveries:
+                        message = (
+                            f"游戏崩溃后已重新打开尝试{max_recoveries}次仍无效，已停止任务：{exc}"
+                        )
+                        self.log("❌ " + message, level="error")
+                        raise CoinfarmError(message) from exc
+                    self._crash_recoveries += 1
+                    self.log(
+                        f"  ♻ 检测到游戏崩溃/进程被关闭：第{self._crash_recoveries}/{max_recoveries}次重新打开游戏，"
+                        f"保留已完成{self._completed}轮并重试当前轮",
+                        level="warning",
+                    )
+                    pct = (10 + self._completed * 82.0 / total_rounds) if total_rounds else min(92.0, 10 + self._completed * 8.0)
+                    self.on_progress(pct, "游戏异常退出，正在重新打开并重试当前轮")
+                    try:
+                        self._recover_game_to_chooser()
+                    except _StopRequested:
+                        self._stopped_by_user = True
+                        self._exit_info = {"stopped_during_recovery": True}
+                        self._checkpoint()
+                        self.on_progress(100, "已停止：游戏重开恢复过程中收到停止请求")
+                        self.log("🛑 已停止：游戏重开恢复过程中收到停止请求，不再继续重试", level="warning")
+                        return self._build_result()
+                    except Exception as recover_exc:
+                        message = f"游戏崩溃后重新打开或返回关卡失败，已停止任务：{recover_exc}"
+                        self.log("❌ " + message, level="error")
+                        raise CoinfarmError(message) from recover_exc
+                    self._checkpoint()
+                    continue
+        except _StopRequested:
+            self._stopped_by_user = True
+            self._exit_info = {"stopped_before_gameplay": True}
+            self._checkpoint()
+            return self._build_result()
+        finally:
+            self.round_deadline = None
+            self._checkpoint()
+
+    def _run_once(self, total_rounds: int, *, resume: bool = False) -> dict:
+        t0 = self._run_t0
+        if not resume:
+            self.on_progress(4, "定位功夫世界第18天")
+            rgb = self.frame()
+            in_chooser_already = self.vision.has_chooser(rgb)
+            if in_chooser_already:
+                self.log(
+                    "  当前已在选植物界面：先安全退回主世界地图，实时重读金币余额作为本次统计起点"
+                    "（不沿用上一次任务的旧余额）"
+                )
+                self.on_progress(4.5, "先回主世界地图读取本次起始金币")
+                if not self.vision.has_pause_menu(rgb):
+                    self._tap(*self.ui["pause"], why="选植物界面右上暂停（先回地图校准本次起始金币）")
+                    pause_deadline = time.monotonic() + float(self.cfg.get("pause_timeout_seconds", 5))
+                    while time.monotonic() < pause_deadline:
+                        time.sleep(0.25)
+                        rgb = self.frame()
+                        if self.vision.has_pause_menu(rgb):
+                            self.in_pause_menu = True
+                            break
+                    if not self.in_pause_menu:
+                        shot = self._save("coinfarm_start_baseline_pause_not_found")
+                        raise CoinfarmError(
+                            "开始前回地图校准余额：在选植物界面点暂停后未识别到暂停菜单，未盲点返回地图；"
+                            f"现场：{shot}"
+                        )
+                self._stop_checks_suspended = True
+                try:
+                    self._exit_to_map()
+                finally:
+                    self._stop_checks_suspended = False
+                rgb = self.frame()
+            elif self.vision.has_pause_menu(rgb):
+                self.in_pause_menu = True
+                self.log("  当前在暂停菜单：先安全返回主世界地图，实时重读金币余额作为本次统计起点")
+                self._stop_checks_suspended = True
+                try:
+                    self._exit_to_map()
+                finally:
+                    self._stop_checks_suspended = False
+                rgb = self.frame()
+            self.on_progress(5, "在主世界地图实时重读金币余额，重置本次统计起点")
+            center = self.ensure_level18_on_map()
+            if self.run_baseline is None:
+                # ensure_level18_on_map 内已强制重新读取；此处为防御性校验，绝不回退到旧账本。
+                self._refresh_run_baseline()
+            self.on_progress(7, "进入第18天选植物")
+            rgb = self._enter_level(center)
+            self._lineup_info = {"prepared": False, "reused_saved": False, "filled_count": 0}
+            if not self.should_stop():
+                self.on_progress(8, "检查并准备原始向日葵 / 变身茄子 / 白萝卜卡组")
+                rgb, self._lineup_info = self._ensure_seed_lineup(rgb)
+                if not self._lineup_info.get("prepared"):
+                    # 新选卡组在 _ensure_seed_lineup 返回前已校验；复用旧卡组在这里补唯一一次启动校验。
+                    self._verify_deck(rgb)
+                self.log("  ✅ 启动时卡组校验完成：本次运行仅检查这一次，后续各轮不再重复读卡槽")
+            self._checkpoint()
+        else:
+            self.log(
+                f"  ▶ 已从重新打开后的功夫世界第18天选卡界面继续，保留已完成{self._completed}轮，"
+                "当前余额已按地图顶部读数对账"
+            )
+
+        stopped = self._stopped_by_user
+        try:
+            while total_rounds == 0 or self._completed < total_rounds:
                 if self.should_stop():
-                    stopped_by_user = True
+                    stopped = True
                     self.log("  收到停止请求，不再开始新一轮")
                     break
                 if total_rounds:
-                    pct = 10 + completed / total_rounds * 82
+                    pct = 10 + self._completed / total_rounds * 82
                 else:
-                    pct = min(92.0, 10 + completed * 8.0)
-                round_start = time.monotonic()
-                self.round_no = completed + 1
-                golden_retries = []
-                attempt_records = []
-                max_golden_retries = int(self.cfg.get("max_golden_trigger_retries", 2))
-                for attempt_index in range(max_golden_retries + 1):
-                    attempt_started = time.monotonic()
-                    self.round_deadline = attempt_started + float(self.cfg.get("round_timeout_seconds", 60.0))
-                    if attempt_index == 0:
-                        self.log(f"━━━ 第 {completed + 1} 轮开始 ━━━", level="info")
-                    else:
-                        self.log(
-                            f"━━━ 第 {completed + 1} 轮：金色窗口漏中后的第{attempt_index}/{max_golden_retries}次自动重试 ━━━",
-                            level="warning",
-                        )
-                    self.on_progress(pct, f"第 {completed + 1} 轮：等待可种植提示" + ("（重试）" if attempt_index else ""))
-                    self._start_setup()
-                    trigger = self._burst_and_trigger(self.round_no)
-                    time.sleep(float(self.cfg.get("trigger_verify_seconds", 0.35)))
-                    check_rgb = self.frame()
-                    still_setup, setup_score = self.vision.is_ready_banner(check_rgb, 0.94)
-                    if still_setup:
-                        shot = self._save("coinfarm_burst_not_accepted")
-                        raise CoinfarmError(
-                            f"逐株确认后画面仍停在可种植准备阶段（提示条分 {setup_score:.2f}），"
-                            f"本次未成功种下；现场：{shot}"
-                        )
-                    self.on_progress(pct + 2, f"第 {completed + 1} 轮：强化触发，划屏收集金币")
-                    try:
-                        collect = self._collect_until_stable(
-                            trigger["trigger_at"], completed + 1, fail_fast_missed_trigger=True,
-                        )
-                    except TriggerMissedError as exc:
-                        attempt_records.append({
-                            "attempt": attempt_index + 1, "result": "golden_window_missed",
-                            "seconds": round(time.monotonic() - attempt_started, 2),
-                        })
-                        golden_retries.append({
-                            "attempt": attempt_index + 1, "reason": "first_sweep_no_coin",
-                            "message": str(exc), "seconds": round(time.monotonic() - attempt_started, 2),
-                            "plants_before": trigger.get("verified_plants"),
-                        })
-                        if attempt_index >= max_golden_retries:
-                            raise
-                        self.log(
-                            f"  ♻ 第{completed + 1}轮本次未出现金币爆发（普通阳光局），已保留证据；"
-                            f"安全暂停→重开→回稳定选卡后自动重试，已确认{trigger.get('verified_plants')}株落点不记为失败轮次",
-                            level="warning",
-                        )
-                        self.on_progress(pct + 3, f"第 {completed + 1} 轮：漏中金色窗口，自动重开重试")
-                        if not self.vision.has_pause_menu(self.frame()):
-                            self._pause()
-                        rgb = self._restart_to_chooser()
-                        continue
-                    attempt_records.append({
-                        "attempt": attempt_index + 1, "result": "golden_coin_window_ok",
-                        "seconds": round(time.monotonic() - attempt_started, 2),
-                    })
+                    pct = min(92.0, 10 + self._completed * 8.0)
+                try:
+                    record = self._execute_round(self._completed + 1, pct)
+                except _StopRequested:
+                    stopped = True
+                    self.log("  收到停止请求：不再开始新一轮或下一次重试", level="warning")
                     break
-                # 到这里金币已收稳但尚未暂停：此时看实际橙色向日葵（三列15格），不靠输入数猜。
-                after_rgb = self.frame()
-                observed_plants = self.vision.plant_occupancy(
-                    after_rgb, cells=[tuple(c) for c in self.cfg["cells"]],
-                    threshold=int(self.cfg.get("golden_visual_min_pixels", 1400)),
-                )
-                trigger["plants_observed"] = observed_plants["occupied_count"]
-                trigger["observed_slots"] = observed_plants["occupied"]
-                trigger["observed_pixel_counts"] = observed_plants["pixel_counts"]
+                self._completed += 1
+                self._records.append(record)
+                self._stopped_by_user = stopped
+                self._checkpoint()
                 self.log(
-                    f"  🔎 金色结算后独立实测橙色向日葵：{observed_plants['occupied_count']}/{len(self.cfg['cells'])}格"
-                    f"（三列目标），金币 {collect['final_counter'] or '?'}",
-                    level="success" if observed_plants["occupied_count"] >= 8 else "warning",
-                    data={"plants_observed": observed_plants["occupied_count"], "slots": observed_plants["occupied"]},
-                )
-                self.round_deadline = None
-                self.on_progress(pct + 5, f"第 {completed + 1} 轮：金币已稳定，暂停结算")
-                self._pause()
-                completed += 1
-                value = collect["final_value"]
-                before = self.last_known_balance
-                gained = value - before if (value is not None and before is not None) else None
-                if value is not None:
-                    self.last_known_balance = value
-                record = {
-                    "round": completed,
-                    "duration_seconds": round(time.monotonic() - round_start, 2),
-                    "round_budget_seconds": float(self.cfg.get("round_timeout_seconds", 60.0)),
-                    "gesture": trigger,
-                    "collection": collect,
-                    "attempt_records": attempt_records,
-                    "golden_retries": golden_retries,
-                    "coin_balance_before": before,
-                    "coin_balance_after": value,
-                    "coins_gained": gained,
-                    "counter_text": collect["final_counter"],
-                }
-                records.append(record)
-                self.log(
-                    f"✅ 第 {completed} 轮完成：右下角金币 {collect['final_counter'] or '?'}，"
-                    f"本轮读数增量 {('+' + str(gained)) if gained is not None else '未知'}，"
+                    f"✅ 第 {self._completed} 轮完成：右下角金币 {record['counter_text'] or '?'}，"
+                    f"本轮读数增量 {('+' + str(record['coins_gained'])) if record['coins_gained'] is not None else '未知'}，"
                     f"本轮用时 {record['duration_seconds']:.1f}s",
                     level="success", data=record,
                 )
                 self.round_deadline = None
+                golden_retries = record.get("golden_retries") or []
+                attempt_records = record.get("attempt_records") or []
                 if golden_retries:
                     self.log(
                         f"  ℹ 本轮共{len(golden_retries)}次金色窗口漏中并自动重开；最终成功尝试{attempt_records[-1]['seconds']:.1f}s，"
-                        f"整轮含重试总耗时{record['duration_seconds']:.1f}s（正常成功轮预算60s，不计失败尝试为完成轮）",
+                        f"整轮含重试总耗时{record['duration_seconds']:.1f}s（重试期间到账已累计对账）",
                         level="warning", data={"golden_retries": golden_retries, "attempt_records": attempt_records},
                     )
-                stopped_by_user = bool(self.should_stop())
-                if stopped_by_user or (total_rounds and completed >= total_rounds):
+                if total_rounds and self._completed >= total_rounds:
                     break
-                rgb = self._restart_to_chooser()
-            # 安全收尾：不管自然完成还是用户停止，都从暂停菜单回到地图。
-            self.on_progress(95, "暂停并安全退出到功夫世界地图")
-            exit_info = {}
-            if self.in_pause_menu or self.vision.has_pause_menu(self.frame()):
-                exit_info = self._exit_to_map()
-            elif self.vision.has_chooser(self.frame()):
-                # 极少见：刚好在选植物界面收到停止且尚未开战。使用该界面右上暂停，
-                # 按同样菜单安全回地图；若不能暂停则不盲点。
-                self._tap(*self.ui["pause"], why="选植物界面右上暂停")
-                time.sleep(0.7)
-                if self.vision.has_pause_menu(self.frame()):
-                    self.in_pause_menu = True
-                    exit_info = self._exit_to_map()
-                else:
-                    self.log("  当前在选植物界面且未识别暂停菜单，保持不动（未开始战斗）")
-            else:
-                raise CoinfarmError("收尾时不在已知的暂停/选植物界面，未执行盲目退出")
-        except Exception:
-            # 如果仍处于可暂停战斗，尽量替用户安全暂停（不自动退出或重放收益）。
-            try:
-                if not self.in_pause_menu and not self.vision.has_pause_menu(self.frame()) and not self._is_loss_screen(self.frame()):
-                    self._tap(*self.ui["pause"])
-            except Exception:
-                pass
+                if self.should_stop():
+                    stopped = True
+                    self.log("  收到停止请求，不再开始新一轮")
+                    break
+                try:
+                    self._restart_to_chooser()
+                except _StopRequested:
+                    stopped = True
+                    self.log("  收到停止请求：中止重开流程并准备返回地图", level="warning")
+                    break
+
+            self._stopped_by_user = stopped
+            self.on_progress(95, "收到停止请求，正在安全收尾回地图" if stopped else "暂停并安全退出到功夫世界地图")
+            self._stop_checks_suspended = True
+            self._exit_info = self._finish_to_map_on_stop()
+            self._checkpoint()
+        except (CoinfarmInterruptedError, CoinfarmGameGoneError):
+            self._stopped_by_user = stopped
+            self._checkpoint()
             raise
-        result = {
-            "world": "功夫世界", "level": 18,
-            "lineup": lineup_info,
-            "requested_rounds": total_rounds, "completed_rounds": completed,
-            "stopped_by_user": stopped_by_user,
-            "rounds": records, "elapsed_seconds": round(time.monotonic() - t0, 2),
-            "coin_balance_before": self.run_baseline,
-            "coin_balance_after": self.last_known_balance,
-            "coins_gained": (
-                self.last_known_balance - self.run_baseline
-                if self.last_known_balance is not None and self.run_baseline is not None
-                else None
-            ),
-            "baseline_source": "main_world_map_live_ocr_at_run_start",
-            "deck_checked_once_at_start": True,
-            "exit": exit_info,
-        }
-        self.on_progress(100, "金币工坊任务完成")
-        self.log(
-            f"🏁 金币工坊结束：完成 {completed} 轮，累计增加金币 "
-            f"{('+' + str(result['coins_gained'])) if result['coins_gained'] is not None else '未知'}，"
-            f"已安全回到功夫世界地图",
-            level="success", data={"completed_rounds": completed, "coins_gained": result["coins_gained"]},
-        )
+        except Exception:
+            self._stopped_by_user = stopped
+            # 异常若仍在可暂停战斗，只做安全暂停；已离开游戏或已进入停止收尾时禁止再盲点。
+            if not self._stop_checks_suspended:
+                try:
+                    self._assert_game_active()
+                    probe = self.frame()
+                    if not self.in_pause_menu and not self.vision.has_pause_menu(probe) and not self._is_loss_screen(probe):
+                        self._pause()
+                except Exception:
+                    pass
+            raise
+        finally:
+            self._stop_checks_suspended = False
+            self.round_deadline = None
+
+        result = self._build_result()
+        if stopped:
+            self.on_progress(100, "已停止：已安全返回功夫世界地图")
+            self.log(
+                f"🛑 金币工坊已按用户请求停止：完成 {self._completed} 轮，累计增加金币 "
+                f"{('+' + str(result['coins_gained'])) if result['coins_gained'] is not None else '未知'}，"
+                "已安全回到功夫世界地图",
+                level="success", data=result,
+            )
+        else:
+            self.on_progress(100, "金币工坊任务完成")
+            self.log(
+                f"🏁 金币工坊结束：完成 {self._completed} 轮，累计增加金币 "
+                f"{('+' + str(result['coins_gained'])) if result['coins_gained'] is not None else '未知'}，"
+                "已安全回到功夫世界地图",
+                level="success", data=result,
+            )
+        self._checkpoint()
         return result

@@ -83,14 +83,9 @@
           <span class="nav-copy"><strong>植物探险</strong></span>
           <span class="nav-pip"></span>
         </button>
-        <button class="nav-item" type="button" data-view="signin" id="navSignin">
+        <button class="nav-item" type="button" data-view="daily" id="navDaily">
           <span class="nav-icon"><svg class="icon"><use href="#i-calendar"/></svg></span>
-          <span class="nav-copy"><strong>每日签到</strong></span>
-        </button>
-        <button class="nav-item" type="button" data-view="friend_like" id="navFriendLike">
-          <span class="nav-icon"><svg class="icon"><use href="#i-heart"/></svg></span>
-          <span class="nav-copy"><strong>好友点赞</strong></span>
-          <span class="nav-pip"></span>
+          <span class="nav-copy"><strong>每日事务</strong></span>
         </button>
       </nav>
       <div class="side-section-label side-run-label">运行</div>
@@ -263,6 +258,7 @@
               <button class="task-filter-chip" type="button" data-activity-feature="adventure">探险 <b id="activityCountAdventure">—</b></button>
               <button class="task-filter-chip" type="button" data-activity-feature="signin">签到 <b id="activityCountSignin">—</b></button>
               <button class="task-filter-chip" type="button" data-activity-feature="friend_like">点赞 <b id="activityCountFriend">—</b></button>
+              <button class="task-filter-chip" type="button" data-activity-feature="courtyard">庭院 <b id="activityCountCourtyard">—</b></button>
               <button class="task-filter-chip" type="button" data-activity-feature="game">设备 <b id="activityCountGame">—</b></button>
             </div>
             <div class="task-list" id="activityTaskList" role="listbox" aria-label="任务列表">
@@ -475,61 +471,80 @@
       </div>
       </section>
 
-      <section class="signin-view" id="signinView" hidden aria-label="每日签到">
-        <div class="signin-hero glass">
-          <div>
-            <h1>每日签到</h1>
+      <section class="daily-view" id="dailyView" hidden aria-label="每日事务">
+        <header class="daily-head">
+          <div class="daily-head-copy">
+            <h1>每日事务</h1>
+            <p>每日签到、好友点赞、创意庭院，一页处理。</p>
           </div>
-          <div class="signin-seal"><svg class="icon"><use href="#i-calendar"/></svg><span id="signinDateSeal">今日</span></div>
-        </div>
-        <div class="signin-layout">
-          <section class="signin-card glass" aria-labelledby="signinTitle">
-            <div class="signin-card-head">
-              <div class="panel-kicker"><span>ONE TAP PER DAY</span></div>
+          <div class="daily-date-card"><span>今日</span><strong id="dailyDate">—</strong></div>
+        </header>
+        <div class="daily-grid">
+          <article class="daily-card daily-card-signin" id="signinView" aria-labelledby="signinTitle">
+            <div class="daily-card-head">
+              <span class="daily-card-mark"><svg class="icon"><use href="#i-calendar"/></svg></span>
+              <div class="daily-card-title">
+                <h2 id="signinTitle">每日签到</h2>
+                <p id="signinHint">今日尚未签到，可领取一次。</p>
+              </div>
               <span class="signin-state" id="signinState">读取状态中…</span>
             </div>
-            <div class="signin-main-row">
-              <div class="signin-mark"><svg class="icon"><use href="#i-calendar"/></svg></div>
-              <div class="signin-copy">
-                <h2 id="signinTitle">今日签到尚未执行</h2>
-                <p id="signinHint">今日可领取一次。</p>
-              </div>
-              <button class="signin-btn" id="btnSignin" type="button"><svg class="icon"><use href="#i-calendar"/></svg><span id="btnSigninText">执行每日签到</span></button>
-            </div>
-          </section>
-          <section class="signin-history glass" aria-labelledby="signinHistoryTitle">
-            <div class="signin-card-head"><h2 id="signinHistoryTitle">签到记录</h2></div>
-            <div id="signinHistoryList" class="signin-history-list"><p class="signin-empty">暂无记录</p></div>
-          </section>
-        </div>
-      </section>
+            <button class="signin-btn daily-action" id="btnSignin" type="button"><svg class="icon"><use href="#i-calendar"/></svg><span id="btnSigninText">执行每日签到</span></button>
+            <section class="daily-history" aria-labelledby="signinHistoryTitle">
+              <div class="daily-history-head"><h3 id="signinHistoryTitle">签到记录</h3><span>最近 8 次</span></div>
+              <div id="signinHistoryList" class="signin-history-list"><p class="signin-empty">暂无记录</p></div>
+            </section>
+          </article>
 
-      <section class="signin-view friend-view" id="friendLikeView" hidden aria-label="好友点赞">
-        <div class="signin-hero friend-hero glass">
-          <div>
-            <h1>好友点赞</h1>
-          </div>
-          <div class="signin-seal friend-seal"><svg class="icon"><use href="#i-heart"/></svg><span id="friendLikeSeal">今日</span></div>
-        </div>
-        <div class="signin-layout">
-          <section class="signin-card glass friend-card" aria-labelledby="friendLikeTitle">
-            <div class="signin-card-head">
-              <div class="panel-kicker"><span>ONE TAP · COLOR VERIFIED</span></div>
-              <span class="signin-state" id="friendLikeState">读取状态中…</span>
-            </div>
-            <div class="signin-main-row">
-              <div class="signin-mark"><svg class="icon"><use href="#i-heart"/></svg></div>
-              <div class="signin-copy">
-                <h2 id="friendLikeTitle">今日好友点赞尚未执行</h2>
+          <article class="daily-card daily-card-friend" id="friendLikeView" aria-labelledby="friendLikeTitle">
+            <div class="daily-card-head">
+              <span class="daily-card-mark"><svg class="icon"><use href="#i-heart"/></svg></span>
+              <div class="daily-card-title">
+                <h2 id="friendLikeTitle">好友点赞</h2>
                 <p id="friendLikeHint">可点时点赞一次，已点赞则跳过。</p>
               </div>
-              <button class="signin-btn" id="btnFriendLike" type="button"><svg class="icon"><use href="#i-heart"/></svg><span id="btnFriendLikeText">执行好友点赞</span></button>
+              <span class="signin-state" id="friendLikeState">读取状态中…</span>
             </div>
-          </section>
-          <section class="signin-history glass friend-history" aria-labelledby="friendLikeHistoryTitle">
-            <div class="signin-card-head"><h2 id="friendLikeHistoryTitle">点赞记录</h2></div>
-            <div id="friendLikeHistoryList" class="signin-history-list"><p class="signin-empty">暂无记录</p></div>
-          </section>
+            <button class="signin-btn daily-action" id="btnFriendLike" type="button"><svg class="icon"><use href="#i-heart"/></svg><span id="btnFriendLikeText">执行好友点赞</span></button>
+            <section class="daily-history" aria-labelledby="friendLikeHistoryTitle">
+              <div class="daily-history-head"><h3 id="friendLikeHistoryTitle">点赞记录</h3><span>最近 8 次</span></div>
+              <div id="friendLikeHistoryList" class="signin-history-list"><p class="signin-empty">暂无记录</p></div>
+            </section>
+          </article>
+
+          <article class="daily-card daily-card-courtyard" id="courtyardView" aria-labelledby="courtyardTitle">
+            <div class="daily-card-head">
+              <span class="daily-card-mark courtyard-mark"><svg class="icon"><use href="#i-sprout"/></svg></span>
+              <div class="daily-card-title">
+                <h2 id="courtyardTitle">创意庭院签到</h2>
+                <p id="courtyardHint">进入创作关卡，只核对游玩币与创作币后返回。</p>
+              </div>
+              <span class="signin-state" id="courtyardState">读取状态中…</span>
+            </div>
+            <div class="courtyard-currencies" aria-label="创意庭院货币数量">
+              <div class="currency-chip is-play">
+                <img class="currency-icon" src="/assets/courtyard/coin_play.png" width="64" height="64" alt="游玩币图标">
+                <div class="currency-data">
+                  <span class="currency-label">游玩币</span>
+                  <strong id="courtyardPlay">—</strong>
+                  <small id="courtyardPlayDelta">尚未读取</small>
+                </div>
+              </div>
+              <div class="currency-chip is-create">
+                <img class="currency-icon" src="/assets/courtyard/coin_create.png" width="64" height="64" alt="创作币图标">
+                <div class="currency-data">
+                  <span class="currency-label">创作币</span>
+                  <strong id="courtyardCreate">—</strong>
+                  <small id="courtyardCreateDelta">尚未读取</small>
+                </div>
+              </div>
+            </div>
+            <button class="signin-btn daily-action courtyard-btn" id="btnCourtyard" type="button"><svg class="icon"><use href="#i-sprout"/></svg><span id="btnCourtyardText">执行创意庭院签到</span></button>
+            <section class="daily-history" aria-labelledby="courtyardHistoryTitle">
+              <div class="daily-history-head"><h3 id="courtyardHistoryTitle">庭院记录</h3><span>只读核对</span></div>
+              <div id="courtyardHistoryList" class="signin-history-list"><p class="signin-empty">暂无记录</p></div>
+            </section>
+          </article>
         </div>
       </section>
 
@@ -553,6 +568,29 @@
         <span id="plannerPickerPageInfo">第1 / 1页</span>
         <div class="planner-picker-pager"><button type="button" class="btn btn-ghost" id="plannerPickerPrev">← 上一页</button><div class="planner-picker-pages" id="plannerPickerPages"></div><button type="button" class="btn btn-ghost" id="plannerPickerNext">下一页 →</button></div>
         <button type="button" class="planner-picker-done" id="plannerPickerDone">选定并收起</button>
+      </footer>
+    </section>
+  </div>
+
+  <div id="loginPicker" class="login-picker-overlay" hidden>
+    <section class="login-picker-dialog" role="dialog" aria-modal="true" aria-labelledby="loginPickerTitle" aria-describedby="loginPickerIntro">
+      <header class="login-picker-head">
+        <div class="login-picker-kicker"><span>GAME START</span></div>
+        <h2 id="loginPickerTitle">先选择本次登录方式</h2>
+        <p id="loginPickerIntro">进入游戏登录页后，只点击你选中的按钮。不会自动尝试其他登录方式，也不会代填或绕过授权、实名等验证。</p>
+        <button type="button" class="login-picker-close" id="loginPickerClose" aria-label="关闭登录方式选择"><svg class="icon"><use href="#i-x"/></svg></button>
+      </header>
+      <div class="login-picker-body">
+        <div class="login-picker-methods" id="loginPickerMethods" role="radiogroup" aria-label="登录方式"></div>
+        <p class="login-picker-hint" id="loginPickerHint"></p>
+        <p class="login-picker-error" id="loginPickerError" hidden></p>
+      </div>
+      <footer class="login-picker-foot">
+        <p class="login-picker-footnote">选择会作为本次服务运行期间的默认登录方式；下次启动服务会再次询问。</p>
+        <div class="login-picker-actions">
+          <button type="button" class="btn btn-ghost" id="loginPickerCancel">先不启动</button>
+          <button type="button" class="btn btn-gold" id="loginPickerConfirm"><span id="loginPickerConfirmText">用官方登录启动游戏</span></button>
+        </div>
       </footer>
     </section>
   </div>

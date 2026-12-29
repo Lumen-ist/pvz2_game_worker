@@ -225,7 +225,7 @@ class OpenGameFastLoopTest(unittest.TestCase):
                 mock.patch("pvz2.modules.open_game.classify", side_effect=fake_classify):
             ok = OpenGame(ctx)._reach_home()
         self.assertTrue(ok)
-        self.assertEqual(ctx.taps, ["login_official", "start_game"])
+        self.assertEqual(ctx.taps, ["login_wechat", "start_game"])
         self.assertLess(FakeClock.now - 100.0, 14.0)
         # 原版两条固定 sleep(2+4)，再加 18 秒安静窗；新路径同场景应明显低于旧总时长。
         self.assertLess(FakeClock.now - 100.0, 8 + 6)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import json
 import os
 import threading
@@ -19,6 +20,9 @@ from .errors import StepError
 from .framework.registry import ActionSpec, FeatureRegistry, FeatureSpec
 from .framework.runtime import TaskCancelled, TaskRuntime, TaskWorker
 from .framework.store import Store, now_iso
+from .login_methods import (
+    LoginMethodError, activate_login_method_config, describe_login_methods, require_login_method,
+)
 from .log_retention import clean_logs, normalized_policy, report_summary
 from .mumu_discovery import resolve_mumu_paths
 from .power_keepawake import SleepGuard
@@ -560,7 +564,7 @@ class AppService:
         r.register(
             FeatureSpec(
                 id="game", name="设备与游戏", tagline="启动 / 接管游戏到稳定主界面",
-                description="调用已实机验证的启动守卫：自动处理登录页、公告等每日弹窗与加载。",
+                description="启动前先选择登录方式；只点击选中的登录按钮，再由启动守卫处理公告等每日弹窗与加载。默认官方登录。",
                 status="ready", icon="gamepad", accent="#5bd5c5", order=20,
                 actions=(ActionSpec("open_game", "打开游戏到主界面"),),
             ),
@@ -584,6 +588,15 @@ class AppService:
             ),
             {"run": self._run_friend_like},
         )
+        r.register(
+            FeatureSpec(
+                id="courtyard", name="创意庭院签到", tagline="竞技 → 创意庭院 · 核对游玩币 / 创作币",
+                description="主世界打开竞技，在竞技弹窗矩形内实时定位位置可变的【创意庭院】入口；进入创作关卡后只读取底部游玩币与创作币数量，不点创作、购买或领奖；随后识别右上角×返回并确认稳定主页。",
+                status="ready", icon="sprout", accent="#4f9c62", order=45,
+                actions=(ActionSpec("run", "执行创意庭院签到", "主页→竞技→矩形框内实时定位创意庭院→读取游玩币与创作币→右上角×返回主页。只读核对，不做其它操作。"),),
+            ),
+            {"run": self._run_courtyard},
+        )
 
     # ------------------------------------------------------------ task API
 
@@ -598,6 +611,22 @@ class AppService:
         task = self.store.create_task(feature, action, payload or {})
         self.worker.wake()
         return task
+
+    # ------------------------------------------------------------ 登录方式
+
+    def login_options(self) -> dict:
+        """当前可选登录方式与配置状态（供 overview / 接口 / 诊断共用）。"""
+        return describe_login_methods(self.config)
+
+    def require_login_mode(self, mode=None) -> str:
+        """校验调用方传入的登录方式，返回规范化 id；不可用时抛 LoginMethodError。"""
+        return require_login_method(self.config, mode).id
+
+    def set_login_mode(self, mode: str) -> dict:
+        """设置本次服务运行期间的默认登录方式（不写回 config.json）。"""
+        method = require_login_method(self.config, mode)
+        activate_login_method_config(self.config, method)
+        return self.login_options()
 
     def validate_explore_ids(self, item_ids) -> tuple[list[str], str | None]:
         if not isinstance(item_ids, list) or not item_ids or not all(isinstance(x, str) for x in item_ids):
@@ -634,16 +663,29 @@ class AppService:
     def _run_open_game(self, task: dict, rt: TaskRuntime) -> dict:
         from .modules.open_game import OpenGame
 
+        requested = (task.get("payload") or {}).get("login_mode")
+        try:
+            method = require_login_method(self.config, requested)
+        except LoginMethodError as exc:
+            raise StepError(str(exc))
+        rt.log(f"本次登录方式：{method.label}（{method.id}）"
+               + (" · 来自本次启动请求" if requested else " · 来自当前默认配置"))
         rt.progress(10, "连接 MuMu 并启动/接管游戏")
         ctx = self._make_ctx(rt)
+        # 每个登录方式绑定自己的渠道包名。用任务副本，避免一次显式指定改动服务默认渠道。
+        task_cfg = copy.deepcopy(self.config)
+        activate_login_method_config(task_cfg, method)
+        ctx.cfg = task_cfg
+        ctx.login_mode = method.id
         ctx.should_stop = lambda: self.store.is_cancel_requested(task["id"])
         ctx.ensure_device()
-        rt.progress(25, "打开游戏到稳定主界面")
+        rt.progress(25, f"打开游戏到稳定主界面（{method.label}）")
         ok = OpenGame(ctx).run()
         if not ok:
             raise StepError("open_game 返回未完成")
         return {
             "success": True, "clicks": ctx.clicks,
+            "login_mode": method.id, "login_label": method.label,
             "timings": {"device": getattr(ctx, "device_startup", {}), "open_game": getattr(ctx, "open_game_metrics", {})},
         }
 
@@ -804,6 +846,63 @@ class AppService:
                 raise
             raise StepError(f"好友点赞异常：{exc}") from exc
 
+    def _run_courtyard(self, task: dict, rt: TaskRuntime) -> dict:
+        """创意庭院签到：只读两种货币数量并返回主页；可重复核对，不需要同日锁。"""
+        from .courtyard import CourtyardController, CourtyardError
+
+        tid = task["id"]
+        local_date = datetime.now().astimezone().date().isoformat()
+        self.store.start_courtyard_run(tid, local_date)
+        controller = None
+        recorded = False
+        try:
+            rt.progress(5, "连接设备并确认当前处于稳定主页")
+            ctx = self._make_ctx(rt)
+            ctx.ensure_device()
+            from .states import classify
+            gray = ctx.frame(force=True)
+            rgb = ctx.rgb()
+            screen_state, screen_score = classify(ctx.matcher, gray, ctx.threshold, rgb=rgb)
+            at_home = screen_state == "home" and screen_score >= ctx.threshold and float(gray.mean()) >= 75.0
+            if not at_home:
+                rt.log(f"当前是{screen_state}而非稳定游戏主页：先自动启动/接管游戏到主界面（复用OpenGame守卫）。")
+                rt.progress(8, "启动/接管游戏到稳定主页")
+                from .modules.open_game import OpenGame
+                if not OpenGame(ctx).run():
+                    raise CourtyardError("创意庭院签到前未能启动/接管游戏到稳定主页；未点击竞技或创意庭院相关按钮")
+            controller = CourtyardController(ctx, log=rt.log, on_progress=lambda p, s: rt.progress(p, s))
+            result = controller.run()
+            result["local_date"] = local_date
+            status = result.get("status")
+            if status not in ("verified", "read_ok_home_unverified"):
+                raise CourtyardError("创意庭院签到未得到可确认结果", result=result)
+            coins = result.get("currencies") or {}
+            play = (coins.get("play") or {}).get("value")
+            create = (coins.get("create") or {}).get("value")
+            self.store.update_courtyard_run(
+                tid, status=status, finished_at=now_iso(), play_coin=play, create_coin=create,
+                verification=result.get("verification", ""), data=result, error="",
+            )
+            recorded = True
+            if not result.get("home_verified"):
+                rt.log("⚠ 货币数量已读取，但未确认回到稳定主页；请查看最后留证", level="warning")
+            return result
+        except Exception as exc:
+            data = getattr(exc, "result", None) or (controller.result if controller else {}) or {}
+            data["local_date"] = local_date
+            coins = data.get("currencies") or {}
+            play = (coins.get("play") or {}).get("value")
+            create = (coins.get("create") or {}).get("value")
+            if not recorded:
+                status = data.get("status") if data.get("status") in ("failed", "uncertain") else "failed"
+                self.store.update_courtyard_run(
+                    tid, status=status, finished_at=now_iso(), play_coin=play, create_coin=create,
+                    verification=data.get("verification") or "error", data=data, error=str(exc),
+                )
+            if isinstance(exc, CourtyardError):
+                raise
+            raise StepError(f"创意庭院签到异常：{exc}") from exc
+
     def _run_adventure_explore(self, task: dict, rt: TaskRuntime) -> dict:
         raw_ids = (task.get("payload") or {}).get("item_ids")
         ids, error = self.validate_explore_ids(raw_ids)
@@ -855,6 +954,18 @@ class AppService:
         self.store.start_coinfarm_run(tid, rounds)
         started_at = now_iso()
         ctx = self._make_ctx(rt)
+        controller = None
+
+        def save_checkpoint(partial):
+            self.store.update_coinfarm_run(
+                tid, status="running", rounds_requested=rounds,
+                rounds_completed=partial.get("completed_rounds") or 0,
+                coin_balance_before=partial.get("coin_balance_before"),
+                coin_balance_after=partial.get("coin_balance_after"),
+                coins_gained=partial.get("coins_gained"),
+                data=partial, error="",
+            )
+
         try:
             rt.progress(2, "连接 MuMu 并检查游戏画面")
             ctx.ensure_device()
@@ -874,6 +985,7 @@ class AppService:
                 ctx, self.config, log=rt.log,
                 should_stop=lambda: self.store.is_cancel_requested(tid),
                 on_progress=lambda p, s: rt.progress(p, s),
+                on_checkpoint=save_checkpoint,
             )
             result = controller.run(rounds=rounds)
             interrupted_by_planner = self.store.is_preempt_requested(tid)
@@ -919,7 +1031,21 @@ class AppService:
             )
             return result
         except Exception as exc:
-            self.store.update_coinfarm_run(tid, status="failed", finished_at=now_iso(), error=str(exc))
+            partial = dict(getattr(controller, "last_result", None) or {})
+            partial["error"] = str(exc)
+            # 异常也要保住已完成轮次、余额和收益；正常用户停止由控制器返回结果，不走这里。
+            self.store.update_coinfarm_run(
+                tid, status="failed", finished_at=now_iso(), rounds_requested=rounds,
+                rounds_completed=partial.get("completed_rounds") or 0,
+                coin_balance_before=partial.get("coin_balance_before"),
+                coin_balance_after=partial.get("coin_balance_after"),
+                coins_gained=partial.get("coins_gained"), data=partial, error=str(exc),
+            )
+            # TaskWorker 的失败分支用它把已完成轮次/收益写入任务结果，页面仍可展示真实进度。
+            try:
+                exc.partial_result = partial
+            except Exception:
+                pass
             try:
                 ctx.save_shot("coinfarm_task_failed")
             except Exception:
@@ -1169,13 +1295,36 @@ class AppService:
             "today": today_local,
             "today_done": self.store.friend_like_done_today(today_local),
         }
+        courtyard_history = self.store.list_courtyard_runs(limit=8)
+        previous_coin = None
+        for run in reversed(courtyard_history):
+            play, create = run.get("play_coin"), run.get("create_coin")
+            if play is not None and create is not None:
+                if previous_coin is not None:
+                    run["delta"] = {"play": int(play) - previous_coin["play"],
+                                    "create": int(create) - previous_coin["create"],
+                                    "from_task": previous_coin["task_id"]}
+                else:
+                    run["delta"] = None
+                previous_coin = {"play": int(play), "create": int(create), "task_id": run["task_id"]}
+            else:
+                run["delta"] = None
+        courtyard_info = {
+            "latest_run": courtyard_history[0] if courtyard_history else None,
+            "history": courtyard_history,
+            "today": today_local,
+        }
+        login_info = self.login_options()
         return {
             "ok": True,
             "version": __version__,
             "environment": {
                 "mumu_found": bool(self.mumu_paths),
                 "mumu_manager": (self.mumu_paths or {}).get("manager", ""),
-                "login_mode": self.config.get("game", {}).get("login_mode", "official"),
+                "login_mode": login_info["login_mode"],
+                "default_login_mode": login_info["default_login_mode"],
+                "login_methods": login_info["methods"],
+                "login_error": login_info["error"],
             },
             "generated_at": now_iso(),
             "features": [s.as_dict() for s in self.registry.specs()],
@@ -1195,6 +1344,7 @@ class AppService:
             "tasks": self.store.list_tasks(limit=15),
             "signin": signin_info,
             "friend_like": friend_like_info,
+            "courtyard": courtyard_info,
             "log_retention": self.log_retention_state,
             "adventure_planning": self.adventure_plan_payload(),
             "coinfarm": {

@@ -95,8 +95,10 @@ class Adb:
 
     def current_focus(self) -> str:
         out = self.shell("dumpsys", "window")
-        m = re.search(r"mCurrentFocus=(\S+)", out)
-        return m.group(1) if m else ""
+        # 焦点值形如 "Window{abc u0 com.popcap.pvz2cthdbk/...}"，窗口 token 与包名之间有空格。
+        # 旧正则只取到 "Window{abc"，导致无法判断当前前台应用。
+        m = re.search(r"mCurrentFocus=([^\r\n]+)", out)
+        return m.group(1).strip() if m else ""
 
     def wm_size(self) -> tuple[int, int] | None:
         out = self.shell("wm", "size")

@@ -3,7 +3,7 @@
 启动后的弹窗数量和种类每天都在变。这里按“观察到什么 → 只做对应的事”
 循环，不猜未知画面的坐标：
 
-    登录页 -> 官方登录
+    登录页 -> 按本次选择的登录方式点击对应按钮（默认官方登录）
     标题页 -> 开始游戏
     金色关闭控件 -> 点它；下一轮重新看图
     主界面 -> 连续安静 N 秒才返回
@@ -20,6 +20,7 @@ import numpy as np
 
 from ..errors import StepError
 from ..framework.runtime import TaskCancelled
+from ..login_methods import LoginMethodError, resolve_login_mode
 from ..module import Module, register
 from ..popups import dismiss
 from ..states import classify
@@ -45,9 +46,26 @@ class OpenGame(Module):
     title = "打开游戏到主界面"
     requires_home = False
 
+    def _login_method(self):
+        """本次启动使用的登录方式；缺少真实配置时在动手前明确停手。"""
+        ctx = self.ctx
+        try:
+            method = resolve_login_mode(ctx.cfg, getattr(ctx, "login_mode", None))
+        except LoginMethodError as exc:
+            raise StepError(str(exc))
+        cfg = ctx.cfg
+        # 离线测试的极简假 Context 可以没有 coords/templates；真实 config 一定有。
+        if isinstance(cfg.get("coords"), dict) and method.coord_key not in cfg["coords"]:
+            raise StepError(f"登录方式【{method.label}】缺少点击坐标配置 coords.{method.coord_key}")
+        if isinstance(cfg.get("templates"), dict) and method.template_key not in cfg["templates"]:
+            raise StepError(f"登录方式【{method.label}】缺少按钮模板配置 templates.{method.template_key}")
+        return method
+
     def run(self) -> bool:
         ctx = self.ctx
         t0 = time.monotonic()
+        method = self._login_method()
+        ctx.log(f"登录方式：{method.label}（{method.id}）")
         ctx.ensure_device()
         t_device = time.monotonic()
         self._ensure_process()
@@ -59,6 +77,7 @@ class OpenGame(Module):
             "reach_home_seconds": round(time.monotonic() - t_process, 2),
             "total_seconds": round(time.monotonic() - t0, 2),
             "clicks": ctx.clicks,
+            "login_mode": method.id,
         }
         return ok
 
@@ -74,6 +93,7 @@ class OpenGame(Module):
 
     def _reach_home(self) -> bool:
         ctx = self.ctx
+        method = self._login_method()
         startup = ctx.cfg.get("open_game", {})
         poll = float(startup.get("poll_seconds", ctx.timing["poll"]))
         quiet_seconds = float(startup.get("quiet_seconds", ctx.timing["quiet_seconds"]))
@@ -106,13 +126,20 @@ class OpenGame(Module):
         last_tap_at = 0.0
         title_taps = 0
         should_stop = getattr(ctx, "should_stop", None)
+        qq_auth_since = None
+        qq_auth_wait = 0.0
+        qq_auth_timeout = float(startup.get("qq_auth_timeout_seconds", 180))
+        yyb_started = False
+        yyb_leave_frames = 0
+        mismatch_taps = 0
+        welcome_taps = 0
 
         while True:
             now = time.monotonic()
             if callable(should_stop) and should_stop():
                 ctx.save_shot("open_game_cancelled")
                 raise TaskCancelled("启动/接管收到取消请求；已在当前步骤停止，不再点击游戏。")
-            if now - start > ctx.timing["deadline"]:
+            if now - start > ctx.timing["deadline"] + qq_auth_wait:
                 raise StepError(
                     f"超时 {ctx.timing['deadline']}s 未到达稳定主界面"
                     f"（本次已关闭 {dismissals} 个弹窗）"
@@ -138,8 +165,20 @@ class OpenGame(Module):
             if state != last_state:
                 ctx.log(f"[{now - start:5.1f}s] 状态 = {state}  (score={score:.2f})")
                 last_state = state
-            if state != "title":
+            if state not in ("title", "title_yyb"):
                 title_taps = 0
+
+            # 应用宝标题页已点过【开始游戏】：离开标题/提示页并连续两帧进入加载或游戏画面即登录成功。
+            if yyb_started:
+                if state in ("title", "title_yyb", "qq_auth", "account_mismatch", "welcome_account"):
+                    yyb_leave_frames = 0
+                else:
+                    yyb_leave_frames += 1
+                    if yyb_leave_frames >= 2:
+                        ctx.log(
+                            "  ✅ 应用宝渠道已完成登录并点击【开始游戏】，已离开标题页进入游戏"
+                        )
+                        return True
 
             # 账号安全阻断：画面仍有标题页的开始按钮，但被“绑定设备”安全提示遮住。
             # 旧逻辑因此一直识别为title并重复点开始按钮。这里只识别并停下，不点
@@ -151,6 +190,75 @@ class OpenGame(Module):
                     "这是账号安全验证，程序不会自动点击绑定或绕过；已停止，未继续点【开始游戏】。"
                     f"请你在MuMu里手动完成绑定设备后重试。截图：{shot}"
                 )
+
+            # ------------------------------------------------- 应用宝渠道过渡页
+            if state == "qq_auth":
+                home_since = None
+                unknown_since = None
+                panel_tries = 0
+                if qq_auth_since is None:
+                    qq_auth_since = now
+                    # 这里是正常的手机QQ扫码授权页，绝不点击二维码或页面按钮。
+                    ctx.log(
+                        "  📱 QQ登录需要账号主扫码：请用手机QQ扫描MuMu中的“QQ授权登录”二维码并确认；"
+                        "程序只等待，不会盲点二维码。"
+                    )
+                if now - qq_auth_since > qq_auth_timeout:
+                    shot = ctx.save_shot("open_game_qq_scan_timeout") if hasattr(ctx, "save_shot") else ""
+                    raise StepError(
+                        f"等待账号主用手机QQ扫码授权超时 {qq_auth_timeout:g}s；"
+                        "请重新提交并使用手机QQ扫码确认。" + (f"截图：{shot}" if shot else "")
+                    )
+                qq_auth_wait += poll
+                time.sleep(poll)
+                continue
+            if state != "qq_auth" and qq_auth_since is not None:
+                qq_auth_since = None
+
+            if state == "account_mismatch":
+                home_since = None
+                unknown_since = None
+                panel_tries = 0
+                if last_tap_state == "account_mismatch" and now - last_tap_at < action_retry:
+                    time.sleep(poll)
+                    continue
+                mismatch_taps += 1
+                if mismatch_taps > 3:
+                    shot = ctx.save_shot("open_game_mismatch_stuck") if hasattr(ctx, "save_shot") else ""
+                    raise StepError(
+                        "同设备切换账号提示已点击【确定】3次仍未消失；为避免循环点击已停止。"
+                        + (f"截图：{shot}" if shot else "")
+                    )
+                ctx.log(
+                    "  ⚠ 检测到“当前账号跟本地账号不符”的正常换号提示；"
+                    "按正常流程点击【确定】清除本地存档并继续登录。"
+                )
+                ctx.tap_key("account_mismatch_confirm", "确认换号并清除本地存档")
+                last_tap_state = "account_mismatch"
+                last_tap_at = time.monotonic()
+                time.sleep(action_settle)
+                continue
+
+            if state == "welcome_account":
+                home_since = None
+                unknown_since = None
+                panel_tries = 0
+                if last_tap_state == "welcome_account" and now - last_tap_at < action_retry:
+                    time.sleep(poll)
+                    continue
+                welcome_taps += 1
+                if welcome_taps > 3:
+                    shot = ctx.save_shot("open_game_welcome_stuck") if hasattr(ctx, "save_shot") else ""
+                    raise StepError(
+                        "新账号欢迎/昵称确认弹窗已点击【确定】3次仍未消失；已停止。"
+                        + (f"截图：{shot}" if shot else "")
+                    )
+                ctx.log("  👋 检测到新账号欢迎/昵称确认弹窗；点击【确定】继续")
+                ctx.tap_key("welcome_confirm", "新账号欢迎确认")
+                last_tap_state = "welcome_account"
+                last_tap_at = time.monotonic()
+                time.sleep(action_settle)
+                continue
 
             # ---------------------------------------------------------- 弹窗
             if state.startswith("popup"):
@@ -214,18 +322,30 @@ class OpenGame(Module):
                 if last_tap_state == "login" and now - last_tap_at < action_retry:
                     time.sleep(poll)
                     continue
-                login_mode = str(ctx.cfg.get("game", {}).get("login_mode", "official")).lower()
-                if login_mode == "taptap":
-                    ctx.tap_key("login_taptap", "【TapTap 登录】")
-                else:
-                    ctx.tap_key("login_official", "【官方登录】")
+                # 只点本次明确选择（或 config 默认）的方式。如果当前页没有该方式的按钮，
+                # 宁可停手留证，也不要把另一种登录方式的坐标当成兜底乱点。
+                if ctx.matcher is not None and method.template_key in (ctx.cfg.get("templates") or {}):
+                    try:
+                        method_score, _center = ctx.matcher.match(gray, method.template_key)
+                    except Exception as exc:
+                        raise StepError(
+                            f"校验登录方式【{method.label}】的按钮模板失败：{exc}；未点击任何登录按钮。"
+                        )
+                    if method_score < ctx.threshold:
+                        shot = ctx.save_shot("open_game_login_method_missing")
+                        raise StepError(
+                            f"当前登录页没有识别到所选登录方式【{method.label}】的按钮"
+                            f"（模板 {method.template_key} score={method_score:.2f}）。"
+                            f"已停止，未改点其他登录方式；请确认登录页或改选其他登录方式。截图：{shot}"
+                        )
+                ctx.tap_key(method.coord_key, f"【{method.label}】")
                 last_tap_state = "login"
                 last_tap_at = time.monotonic()
                 # 轻量冷却只防连点；随后每 poll 秒重看，不再固定睡 6 秒。
                 time.sleep(action_settle)
                 continue
 
-            if state == "title":
+            if state in ("title", "title_yyb"):
                 home_since = None
                 unknown_since = None
                 if last_tap_state == "title" and now - last_tap_at < action_retry:
@@ -241,6 +361,10 @@ class OpenGame(Module):
                 title_taps += 1
                 last_tap_state = "title"
                 last_tap_at = time.monotonic()
+                if state == "title_yyb":
+                    yyb_started = True
+                    yyb_leave_frames = 0
+                    ctx.log("  🕹 应用宝标题页已点击【开始游戏】，等待进入游戏画面确认登录成功")
                 time.sleep(action_settle)
                 continue
 

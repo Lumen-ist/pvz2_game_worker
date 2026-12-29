@@ -93,6 +93,23 @@ class TaskWorker:
             rt.check_cancel()
             result = self.dispatcher(task, rt) or {}
             if self.store.is_cancel_requested(task["id"]):
+                if (task.get("feature") == "coinfarm" and isinstance(result, dict)
+                        and result.get("stopped_by_user")):
+                    # 金币控制器已在安全点暂停并返回地图；这是正常“已停止”，不是异常取消。
+                    elapsed = round(time.monotonic() - t0, 2)
+                    result.setdefault("elapsed_seconds", elapsed)
+                    completed = int(result.get("completed_rounds") or 0)
+                    gained = result.get("coins_gained")
+                    gain_text = f"{gained:+}" if isinstance(gained, (int, float)) else "未知"
+                    self.store.update_task(
+                        task["id"], status="stopped", progress=100, current_step="已停止",
+                        result=result, error="", finished=True,
+                    )
+                    rt.log(
+                        f"任务已按用户请求安全停止：已完成 {completed} 轮，金币 {gain_text}",
+                        level="success", data=result,
+                    )
+                    return
                 stopped = TaskCancelled("任务在收尾阶段收到取消请求；已停止后续动作。")
                 stopped.result = result  # 协作式安全收尾的摘要照常留给控制台/审计。
                 raise stopped
@@ -112,8 +129,11 @@ class TaskWorker:
         except Exception as exc:
             elapsed = round(time.monotonic() - t0, 2)
             msg = str(exc) or exc.__class__.__name__
+            partial = getattr(exc, "partial_result", None)
+            result = dict(partial) if isinstance(partial, dict) else {}
+            result.setdefault("elapsed_seconds", elapsed)
             self.store.update_task(task["id"], status="failed", current_step="失败",
-                                   error=msg, result={"elapsed_seconds": elapsed}, finished=True)
+                                   error=msg, result=result, finished=True)
             rt.log(f"失败：{msg}", level="error")
             if self.logger:
                 self.logger(f"task {task['id']} failed:\n{traceback.format_exc()}")

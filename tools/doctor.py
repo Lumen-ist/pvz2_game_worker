@@ -13,6 +13,7 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from pvz2.login_methods import LOGIN_METHODS, describe_login_methods
 from pvz2.mumu_discovery import resolve_mumu_paths
 from pvz2.version import __version__
 
@@ -50,10 +51,25 @@ def main() -> int:
     game = cfg.get("game", {})
     print("游戏与登录：")
     print(f"  · 包名：{game.get('package', '—')}")
-    print(f"  · 启动登录方式：{game.get('login_mode', 'official')}")
+    login_info = describe_login_methods(cfg)
+    print(f"  · config 默认登录方式：{login_info['login_mode'] or '（无效）'}")
     print(f"  · 画面基准：{cfg.get('screen', {}).get('width')}×{cfg.get('screen', {}).get('height')}")
-    if game.get("login_mode") == "taptap" and not cfg.get("coords", {}).get("login_taptap"):
-        print("  ✗ login_mode=taptap 但缺少 coords.login_taptap")
+    for method, desc in zip(LOGIN_METHODS, login_info["methods"]):
+        tmpl = (cfg.get("templates") or {}).get(method.template_key) or {}
+        tmpl_file = ROOT / "assets" / "templates" / str(tmpl.get("file") or "")
+        file_ok = bool(tmpl.get("file")) and tmpl_file.is_file()
+        usable = desc["available"] and file_ok
+        selected = desc["id"] == login_info["login_mode"]
+        print(f"    {'✓' if usable else ('✗' if selected else '·')} {desc['label']}（{desc['id']}） · "
+              + ("已实机验证" if desc["verified"] else "未完成全链路验证"))
+        if not desc["available"]:
+            print("      " + str(desc["unavailable_reason"]))
+        elif not file_ok:
+            print(f"      缺少按钮模板文件：{tmpl_file}")
+        if selected and not usable:
+            ok = False
+    if login_info["error"]:
+        print("  ✗ " + login_info["error"])
         ok = False
     print("结论：" + ("环境检查通过，可启动控制台。" if ok else "存在未通过项，请按上面提示处理。"))
     return 0 if ok else 1

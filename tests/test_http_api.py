@@ -53,7 +53,8 @@ class HttpApiTest(unittest.TestCase):
         self.assertEqual(ov["adventure"]["summary"]["worlds"], 18)
         self.assertEqual(ov["adventure"]["summary"]["icons"], 40)
         self.assertEqual(ov["adventure"]["idle_squads"], 4)
-        self.assertEqual({f["id"] for f in ov["features"]}, {"adventure", "game", "signin", "friend_like", "coinfarm"})
+        self.assertEqual({f["id"] for f in ov["features"]},
+                         {"adventure", "game", "signin", "friend_like", "courtyard", "coinfarm"})
         self.assertEqual(next(f for f in ov["features"] if f["id"] == "adventure")["status"], "ready")
         cf = next(f for f in ov["features"] if f["id"] == "coinfarm")
         self.assertEqual((cf["name"], cf["status"], cf["icon"]), ("金币工坊", "ready", "coins"))
@@ -74,6 +75,10 @@ class HttpApiTest(unittest.TestCase):
         self.assertEqual((friend["status"], [a["id"] for a in friend["actions"]]), ("ready", ["run"]))
         self.assertIsNone(ov["friend_like"]["latest_run"])
         self.assertFalse(ov["friend_like"]["today_done"])
+        courtyard = next(f for f in ov["features"] if f["id"] == "courtyard")
+        self.assertEqual((courtyard["status"], [a["id"] for a in courtyard["actions"]]), ("ready", ["run"]))
+        self.assertIsNone(ov["courtyard"]["latest_run"])
+        self.assertEqual(ov["courtyard"]["history"], [])
         # 新版轮数档位：10 / 20 / 50 / 自定义1–500 / 连续刷。
         html = self.request("/")[2].decode("utf-8")
         for token in ('data-rounds="10"', 'data-rounds="20"', 'data-rounds="50"', 'id="cfCustomRounds"',
@@ -85,9 +90,11 @@ class HttpApiTest(unittest.TestCase):
             self.assertNotIn(removed, html)
         for token in ('id="btnClaim"', "一键领取已完成", "不看广告"):
             self.assertIn(token, html)
-        for token in ('id="signinView"', 'id="btnSignin"', 'data-view="signin"'):
+        for token in ('id="dailyView"', 'id="signinView"', 'id="btnSignin"', 'data-view="daily"'):
             self.assertIn(token, html)
-        for token in ('id="friendLikeView"', 'id="btnFriendLike"', 'data-view="friend_like"'):
+        for token in ('id="friendLikeView"', 'id="btnFriendLike"', 'id="courtyardView"',
+                      'id="btnCourtyard"', 'id="courtyardPlay"', 'id="courtyardCreate"',
+                      '/assets/courtyard/coin_play.png', '/assets/courtyard/coin_create.png'):
             self.assertIn(token, html)
         # v3.1：只保留数据、状态与操作；旧版宣传语/数量卖点/原理说明卡全部退出可见界面。
         for token in ("本轮计划", "最近运行", "<th>总用时</th>", "开始刷金币", "一键领取已完成"):
@@ -105,7 +112,9 @@ class HttpApiTest(unittest.TestCase):
         self.assertNotIn("cfSteps", app_js)
         for token in ("shutdownAfter", "shutdown_after: shutdownAfter", "被探险计划抢占时不会关闭设备"):
             self.assertIn(token, app_js if token != "被探险计划抢占时不会关闭设备" else html)
-        for token in ("renderFriendLike", "requestFriendLike", "/api/friend-like/run", "好友一键点赞并回主页", "今日好友点赞已完成"):
+        for token in ("renderFriendLike", "requestFriendLike", "/api/friend-like/run", "好友一键点赞并回主页",
+                      "今日好友点赞已完成", "renderCourtyard", "requestCourtyard", "/api/courtyard/run",
+                      "function renderCourtyard", "游玩币", "创作币"):
             self.assertIn(token, app_js)
         # 启动/接管游戏必须有持续可见的界面反馈，不能只靠瞬时toast且被旧金币任务视图遮住。
         for token in ("renderOpenGameTask", "实况 · 启动接管", "接管中…", "接管完成",
@@ -180,6 +189,22 @@ class HttpApiTest(unittest.TestCase):
         st, _, raw = self.request(f"/api/tasks/{task['id']}/cancel", "POST", {})
         self.assertEqual(st, 200)
         # 无worker不执行，只验证路由、队列与前端/overview字段。
+
+    def test_courtyard_enqueues_only_and_assets_are_served(self):
+        st, _, raw = self.request("/api/courtyard/run", "POST", {})
+        self.assertEqual(st, 202, raw)
+        task = json.loads(raw)["task"]
+        self.assertEqual((task["feature"], task["action"], task["payload"]), ("courtyard", "run", {}))
+        ov = json.loads(self.request("/api/overview")[2])
+        self.assertEqual(ov["active_task"]["id"], task["id"])
+        self.assertIn("courtyard", ov)
+        self.assertEqual(ov["courtyard"]["latest_run"], None)
+        for icon in ("coin_play.png", "coin_create.png"):
+            st, headers, data = self.request(f"/assets/courtyard/{icon}")
+            self.assertEqual((st, headers.get_content_type()), (200, "image/png"))
+            self.assertEqual(data[:8], b"\x89PNG\r\n\x1a\n")
+        st, _, raw = self.request(f"/api/tasks/{task['id']}/cancel", "POST", {})
+        self.assertEqual(st, 200)
 
     def test_adventure_plan_api_draft_recommend_actions(self):
         body = {"steps": [{"item_id": "adv-002", "priority": 2, "is_fallback": False},
@@ -389,7 +414,7 @@ class HttpApiTest(unittest.TestCase):
         app_js = self.request("/web/app.js")[2].decode("utf-8")
         for token in (
             "async function loadActivityTasks", "async function openActivityTask", "async function pollActivityDetail",
-            "after_id=${lastId}", "已全部显示", "const target = [\"adventure\", \"signin\", \"friend_like\", \"activity\"]",
+            "after_id=${lastId}", "已全部显示", "const target = [\"adventure\", \"daily\", \"activity\"]",
             "function applyAdventureTab", "function paintCoinfarmLog", "openCurrentActivity",
         ):
             self.assertIn(token, app_js)
@@ -428,6 +453,92 @@ class HttpApiTest(unittest.TestCase):
             ".plants-pager", ".plants-arrow", ".plants-page-btn", "@keyframes plantsSlideNext",
             "grid-template-columns: repeat(auto-fill, minmax(205px, 1fr))", "overflow: hidden; scrollbar-gutter: auto",
         ):
+            self.assertIn(token, theme)
+
+    def test_login_method_api_per_request_selection_and_runtime_default(self):
+        st, _, raw = self.request("/api/login-methods")
+        self.assertEqual(st, 200, raw)
+        info = json.loads(raw)
+        self.assertEqual((info["login_mode"], info["default_login_mode"]), ("wechat", "wechat"))
+        self.assertIsNone(info["error"])
+        methods = {m["id"]: m for m in info["methods"]}
+        self.assertEqual(list(methods), ["wechat", "qq", "official", "taptap"])
+        self.assertTrue(methods["wechat"]["available"] and methods["wechat"]["verified"])
+        self.assertTrue(methods["wechat"]["recommended"])
+        self.assertTrue(methods["qq"]["available"] and methods["qq"]["verified"])
+        self.assertEqual(methods["qq"]["package"], "com.tencent.tmgp.pvz2hdtxyyb")
+        self.assertEqual(methods["official"]["package"], "com.popcap.pvz2cthdbk")
+        self.assertTrue(methods["official"]["available"] and methods["official"]["verified"])
+        self.assertFalse(methods["official"]["recommended"])
+        self.assertTrue(methods["taptap"]["available"])
+        self.assertFalse(methods["taptap"]["verified"])
+        self.assertEqual(methods["taptap"]["status"], "unverified")
+        ov = json.loads(self.request("/api/overview")[2])
+        self.assertEqual(ov["environment"]["login_mode"], "wechat")
+        self.assertEqual([m["id"] for m in ov["environment"]["login_methods"]],
+                         ["wechat", "qq", "official", "taptap"])
+        self.assertIsNone(ov["environment"]["login_error"])
+
+        # 无效或类型错误的登录方式必须在排队前被拒绝，不能静默退化成官方登录。
+        for bad in ("weixin", "qzone", 1, True, [], {}):
+            st, _, raw = self.request("/api/system/open-game", "POST", {"login_mode": bad})
+            self.assertEqual(st, 400, (bad, raw))
+            self.assertFalse(json.loads(raw)["ok"])
+        self.assertIsNone(self.service.store.active_task())
+
+        # 每次启动可以显式指定方式：显式 TapTap 只写入本次任务 payload，默认仍为微信。
+        st, _, raw = self.request("/api/system/open-game", "POST", {"login_mode": " TapTap "})
+        self.assertEqual(st, 202, raw)
+        task = json.loads(raw)["task"]
+        self.assertEqual((task["feature"], task["action"], task["payload"]),
+                         ("game", "open_game", {"login_mode": "taptap"}))
+        self.request(f"/api/tasks/{task['id']}/cancel", "POST", {})
+        st, _, raw = self.request("/api/system/open-game", "POST", {})
+        self.assertEqual(st, 202, raw)
+        task = json.loads(raw)["task"]
+        self.assertEqual(task["payload"], {})
+        self.request(f"/api/tasks/{task['id']}/cancel", "POST", {})
+        self.assertEqual(self.service.config["game"]["login_mode"], "wechat")
+        self.assertEqual(self.service.config["game"]["package"], "com.tencent.tmgp.pvz2hdtxyyb")
+
+        # 运行期默认选择：只改内存中的服务配置，不写回 config.json。
+        st, _, raw = self.request("/api/system/login-mode", "POST", {"login_mode": "TapTap"})
+        self.assertEqual(st, 200, raw)
+        info = json.loads(raw)
+        self.assertEqual(info["login_mode"], "taptap")
+        self.assertEqual(self.service.config["game"]["login_mode"], "taptap")
+        self.assertEqual(self.service.config["game"]["package"], "com.popcap.pvz2cthdbk")
+        ov = json.loads(self.request("/api/overview")[2])
+        self.assertEqual(ov["environment"]["login_mode"], "taptap")
+        with open(os.path.join(os.path.dirname(__file__), "..", "config.json"), encoding="utf-8") as f:
+            self.assertEqual(json.load(f)["game"]["login_mode"], "wechat")
+        for bad in ("weixin", "", "   ", None, 3):
+            st, _, raw = self.request("/api/system/login-mode", "POST", {"login_mode": bad})
+            self.assertEqual(st, 400, (bad, raw))
+        self.assertEqual(self.service.config["game"]["login_mode"], "taptap")
+        # 切到应用宝微信模式时同步切回对应渠道包。
+        self.assertEqual(self.request("/api/system/login-mode", "POST", {"login_mode": "wechat"})[0], 200)
+        self.assertEqual(self.service.config["game"]["package"], "com.tencent.tmgp.pvz2hdtxyyb")
+
+    def test_login_picker_frontend_is_wired_before_open_game(self):
+        html = self.request("/")[2].decode("utf-8")
+        for token in ('id="loginPicker"', 'id="loginPickerMethods"', 'id="loginPickerConfirm"',
+                      'id="loginPickerConfirmText"', "先选择本次登录方式", "不会自动尝试其他登录方式",
+                      "选择会作为本次服务运行期间的默认登录方式"):
+            self.assertIn(token, html)
+        app_js = self.request("/web/app.js")[2].decode("utf-8")
+        for token in ("function loginMethodList", "function renderLoginPicker", "function openLoginPicker",
+                      "function confirmLoginPicker", "/api/system/login-mode",
+                      "await api(\"/api/system/open-game\", { method: \"POST\", body: JSON.stringify({ login_mode: method.id }) })",
+                      "data-login-method", "loginPromptDismissed", "未完成全链路验证", "不会代填或绕过"):
+            self.assertIn(token, app_js)
+        # 顶栏按钮现在只能打开选择器，不得再直接提交启动任务绕过登录方式。
+        direct = 'dom.btnOpenGame.addEventListener("click", () => {\n    if (overview && overview.active_task) return;\n    submitTask("/api/system/open-game"'
+        self.assertNotIn(direct, app_js)
+        theme = self.request("/web/theme.css")[2].decode("utf-8")
+        for token in (".login-picker-overlay", ".login-picker-dialog", ".login-method.is-selected",
+                      ".login-badge.is-unverified", ".login-picker-footnote",
+                      "@media (max-width: 560px)"):
             self.assertIn(token, theme)
 
     def test_unknown_route_and_traversal(self):
