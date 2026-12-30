@@ -2,8 +2,8 @@
 
 已实测的关键时序（MuMu 1920×1080）：
     选植物点【开始战斗】→ 约 7.3 秒出现可种植提示条
-    一次 ADB shell 内以 25ms 间隔「点灰色变身原始向日葵卡 → 点格子」×10
-    → 0.82 秒内种满最左两列五行 → 脚本末尾立即点右上【开始战斗】
+    一次 ADB shell 内以 18ms 间隔「点灰色变身原始向日葵卡 → 点格子」×15
+    → 脚本末尾立即点右上【开始战斗】，复核按钮和准备提示的过渡
     → 约 3 秒后整片阳光/金币爆发
     → 每 3.5 秒一轮划屏；右下角金币读数连续两轮相同或消失即稳定
     → 立刻暂停；循环时【重新开始】→ 通关提示【继续】→ 回到选植物（卡组保留）
@@ -117,6 +117,7 @@ class CoinfarmController:
         self._records: list[dict] = []
         self._completed = 0
         self._lineup_info: dict = {"prepared": False, "reused_saved": False, "filled_count": 0}
+        self._deck_checked = False
         self._exit_info: dict = {}
         self._stopped_by_user = False
         self._run_t0 = time.monotonic()
@@ -141,8 +142,15 @@ class CoinfarmController:
     def _swipe(self, x1, y1, x2, y2, ms):
         self._shell(f"input swipe {int(x1)} {int(y1)} {int(x2)} {int(y2)} {int(ms)}", timeout=15)
 
-    def _save(self, tag: str) -> str:
+    def _save(self, tag: str, *, rgb=None) -> str:
         try:
+            if rgb is not None:
+                # 原始 RGBA 截屏路径没有缓存 PNG。另调 screencap 可能已经是下一帧。
+                folder = os.path.join(ROOT, "logs", "shots")
+                os.makedirs(folder, exist_ok=True)
+                path = os.path.join(folder, f"{time.strftime('%Y%m%d_%H%M%S')}_{tag}.png")
+                Image.fromarray(rgb).save(path)
+                return path
             return self.ctx.save_shot(tag)
         except Exception:
             return ""
@@ -167,17 +175,20 @@ class CoinfarmController:
             return
         if self.package in focus:
             return
-        if focus.strip().lower() in ("", "null", "none", "unknown"):
-            # 部分 MuMu 版本/多 display 场景拿不到焦点名；游戏进程仍在时属于不可判定，
-            # 不能把“窗口没显示在电脑上”当成用户切出。后续截图识别/停止请求仍会保护流程。
-            return
+        unknown_focus = focus.strip().lower() in ("", "null", "none", "unknown")
         pid = ""
         pidof = getattr(adb, "pidof", None)
         if callable(pidof):
             try:
                 pid = str(pidof(self.package) or "").strip()
             except Exception:
+                if unknown_focus:
+                    return
                 pid = ""
+        # MuMu 隐藏窗口时可能拿不到焦点名。只有进程也确认消失才走重开，
+        # 否则人工选卡期间会因一次未知焦点被打断。
+        if unknown_focus and (pid or not callable(pidof)):
+            return
         if not pid:
             raise CoinfarmGameGoneError(
                 f"检测到游戏进程已退出（崩溃或被关闭），当前焦点={focus or '未知'}"
@@ -202,7 +213,7 @@ class CoinfarmController:
             "coin_balance_after": after,
             "coins_gained": (after - before) if after is not None and before is not None else None,
             "baseline_source": "main_world_map_live_ocr_at_run_start",
-            "deck_checked_once_at_start": True,
+            "deck_checked_once_at_start": self._deck_checked,
             "exit": dict(self._exit_info),
             "crash_recoveries": self._crash_recoveries,
         }
@@ -317,7 +328,7 @@ class CoinfarmController:
         return rgb
 
     def _wait_chooser_ready(self, timeout: float, desc: str):
-        """等选卡标题和左槽布局稳定，吸收重开/首进的时间漂移。
+        """等选卡页稳定。只有首次自动配卡需要观察左槽，人工模式和重开只看页面。
 
         开始按钮只在8槽完整时才是紫色；首次进入时如果服务器/存档还是旧卡组（例如5/8），
         按钮会是禁用暗色，不能把“按钮已紫”当成选卡页就绪的必要条件。调用方随后会
@@ -328,6 +339,7 @@ class CoinfarmController:
         required = max(1, int(self.cfg.get("chooser_stable_samples", 2)))
         min_settle = float(self.cfg.get("chooser_min_settle_seconds", 0.55))
         seen_at = time.monotonic()
+        check_slots = not self._lineup_info.get("manual") and not self._deck_checked
         previous = None
         streak = 0
         last_title = -1.0
@@ -338,7 +350,7 @@ class CoinfarmController:
             self._assert_game_active()
             rgb = self.frame()
             last_title = self.vision.match(rgb, "chooser_title")[0]
-            filled = self.vision.deck_filled_count(rgb)
+            filled = self.vision.deck_filled_count(rgb) if check_slots else None
             last_button = self.vision.is_purple_button(rgb, (1565, 955, 1900, 1050), 0.24)
             last_filled = filled
             if last_title >= 0.98:
@@ -1072,6 +1084,24 @@ class CoinfarmController:
         )
         return rgb, info
 
+    def _wait_manual_start(self):
+        """由玩家在游戏内确认，等待期间不点击、不识别卡牌，也不消耗单轮预算。"""
+        self.on_progress(8, "等待人工选卡：请在模拟器点右下角「开始战斗」")
+        self.log(
+            "  请在模拟器选满8格，前三格依次为原始向日葵、变身茄子复制原始向日葵、白萝卜。"
+            "点右下角【开始战斗】确认，进入准备场后交给脚本操作。"
+        )
+        while True:
+            self._raise_if_stop()
+            self._assert_game_active()
+            rgb = self.frame()
+            if self.vision.is_ready_banner(rgb, 0.95)[0]:
+                self._lineup_info["confirmed"] = True
+                self.log("  ✅ 已确认人工选卡并进入准备场，本次任务后续自动复用，不再检查卡组", level="success")
+                self._checkpoint()
+                return
+            time.sleep(0.35)
+
     def _start_setup(self):
         # 多轮重开后，标题/卡槽可能先出现而底部按钮仍在入场过渡；等紫色按钮真正可点再发操作。
         button_deadline = time.monotonic() + 3.0
@@ -1091,14 +1121,14 @@ class CoinfarmController:
         left = self._round_left()
         if left != float("inf"):
             setup_timeout = min(setup_timeout, max(0.8, left - 8.0))
-        rgb = self._wait_for(
+        self._wait_for(
             lambda f: self.vision.is_ready_banner(f, 0.95)[0],
             setup_timeout, "可种植提示条",
             interval=0.24,
         )
-        ok, score = self.vision.is_ready_banner(rgb, 0.95)
-        if not ok:
-            raise CoinfarmError("未出现可种植提示条")
+        self._wait_setup_unlock()
+
+    def _wait_setup_unlock(self):
         self.log("  ✅ 已出现「将植物全部种到场上…」可种植提示，等待操作解锁")
         # 实测提示条在约6.4s首次出现，但立刻连点会被吞；约8s才真正接收输入。
         settle = float(self.cfg.get("ready_settle_seconds", 1.45))
@@ -1381,6 +1411,47 @@ class CoinfarmController:
             "columns": 3, "rows": 5,
         }
 
+    def _confirm_burst_start(self, trigger: dict):
+        """开战时提示条会滞后消失。仅在连续两帧都明确仍在准备场时补点右上开战。"""
+        limit = max(1, int(self.cfg.get("trigger_max_attempts", 4)))
+        verify = max(0.0, float(self.cfg.get("trigger_verify_seconds", 0.35)))
+        gap = max(0.0, float(self.cfg.get("trigger_retry_gap_seconds", 0.05)))
+        # 和停止收尾一样，旧的视觉适配器没有按钮检测时绝不补点。
+        has_button = getattr(self.vision, "has_start_wave_button", lambda _rgb: False)
+        checks = trigger["start_checks"] = []
+        for attempt in range(1, limit + 1):
+            time.sleep(verify)
+            ready_frames = 0
+            for sample in range(3):
+                if sample:
+                    time.sleep(gap)
+                self._assert_game_active()
+                rgb = self.frame()
+                button = has_button(rgb)
+                banner, score = self.vision.is_ready_banner(rgb, 0.94)
+                checks.append({"attempt": attempt, "button": button, "banner_score": round(score, 4)})
+                if not button and not banner:
+                    if len(checks) > 1:
+                        self.log(f"  ✅ 已复核开战过渡，开始按钮和准备提示均已消失，补点 {attempt - 1} 次",
+                                 data={"start_checks": checks})
+                    return
+                ready_frames = ready_frames + 1 if button and banner else 0
+                if ready_frames >= 2:
+                    break
+            if ready_frames < 2 or attempt == limit or self._round_left() < verify + 5:
+                self._raise_if_stop()
+                shot = self._save("coinfarm_burst_not_accepted", rgb=rgb)
+                self.log("  开战状态未确认，停止补点", level="warning", data={"start_checks": checks})
+                raise CoinfarmError(
+                    f"速种后未确认进入战斗（开战点击 {attempt} 次，按钮可见={button}，提示条分 {score:.3f}）；"
+                    f"已停止操作，现场：{shot}"
+                )
+            self._raise_if_stop()
+            self.log("  开战按钮和准备提示连续可见，仅补点右上角【开始战斗】", level="warning")
+            self._tap(*self.ui["start_wave"], why="准备场连续两帧仍在，补点开战")
+            trigger["trigger_at"] = time.monotonic()
+            trigger["sent_taps"] += 1
+
     def _run_sweeps(self) -> tuple[int, float]:
         sw = self.cfg["sweep"]
         ys = list(range(int(sw["y_start"]), int(sw["y_end"]) + 1, int(sw["y_step"])))
@@ -1577,7 +1648,7 @@ class CoinfarmController:
         self._tap_continue_when_settled(float(self.cfg.get("prompt_timeout_seconds", 25)), "重开后的通关提示·继续")
         rgb = self._wait_chooser_ready(float(self.cfg.get("chooser_timeout_seconds", 20)), "重开后的选择你的植物")
         self._raise_if_stop()
-        self.log("  🔁 重新开始→继续→选卡标题/卡槽已稳定，确认回到选植物界面（卡组保留，本轮不再重复校验）")
+        self.log("  🔁 重新开始→继续→选卡页已稳定，复用上轮卡组")
         return rgb
 
     def _exit_to_map(self):
@@ -1698,6 +1769,9 @@ class CoinfarmController:
 
     def _execute_round(self, round_no: int, pct: float) -> dict:
         """执行一轮；漏中仅在仍处于正常游戏前台时重试，停止请求不开启下一局/下一次重试。"""
+        manual_start = self._lineup_info.get("manual") and not self._lineup_info["confirmed"]
+        if manual_start:
+            self._wait_manual_start()
         round_start = time.monotonic()
         self.round_no = round_no
         golden_retries = []
@@ -1714,20 +1788,16 @@ class CoinfarmController:
                     f"━━━ 第 {round_no} 轮：金色窗口漏中后的第{attempt_index}/{max_golden_retries}次自动重试 ━━━",
                     level="warning",
                 )
-            self.on_progress(pct, f"第 {round_no} 轮：等待可种植提示" + ("（重试）" if attempt_index else ""))
-            self._start_setup()
+            if manual_start and attempt_index == 0:
+                self.on_progress(pct, f"第 {round_no} 轮：人工选卡完成，等待种植解锁")
+                self._wait_setup_unlock()
+            else:
+                self.on_progress(pct, f"第 {round_no} 轮：等待可种植提示" + ("（重试）" if attempt_index else ""))
+                self._start_setup()
             self._raise_if_stop()
             self._assert_game_active()
             trigger = self._burst_and_trigger(round_no)
-            time.sleep(float(self.cfg.get("trigger_verify_seconds", 0.35)))
-            check_rgb = self.frame()
-            still_setup, setup_score = self.vision.is_ready_banner(check_rgb, 0.94)
-            if still_setup:
-                shot = self._save("coinfarm_burst_not_accepted")
-                raise CoinfarmError(
-                    f"逐株确认后画面仍停在可种植准备阶段（提示条分 {setup_score:.2f}），"
-                    f"本次未成功种下；现场：{shot}"
-                )
+            self._confirm_burst_start(trigger)
             self.on_progress(pct + 2, f"第 {round_no} 轮：强化触发，划屏收集金币")
             try:
                 collect = self._collect_until_stable(
@@ -1807,7 +1877,8 @@ class CoinfarmController:
             "counter_text": collect["final_counter"],
         }
 
-    def run(self, rounds: int | None = None) -> dict:
+    def run(self, rounds: int | None = None, *, manual_lineup: bool = False,
+            manual_confirmed: bool = False) -> dict:
         raw_rounds = self.cfg.get("rounds_default", 0) if rounds is None else rounds
         if isinstance(raw_rounds, bool) or not isinstance(raw_rounds, int):
             raise CoinfarmError("rounds 必须是整数：0 表示连续直到手动停，或 1..上限")
@@ -1815,6 +1886,11 @@ class CoinfarmController:
         if total_rounds < 0 or total_rounds > int(self.cfg.get("rounds_max", 30)):
             raise CoinfarmError(f"rounds 必须是 0（连续直到手动停）或 1..{self.cfg.get('rounds_max', 30)}")
         self._requested_rounds = total_rounds
+        self._deck_checked = False
+        self._lineup_info = (
+            {"manual": True, "confirmed": manual_confirmed}
+            if manual_lineup else {"prepared": False, "reused_saved": False, "filled_count": 0}
+        )
         self._records = []
         self._completed = 0
         self._exit_info = {}
@@ -1921,13 +1997,16 @@ class CoinfarmController:
                 self._refresh_run_baseline()
             self.on_progress(7, "进入第18天选植物")
             rgb = self._enter_level(center)
-            self._lineup_info = {"prepared": False, "reused_saved": False, "filled_count": 0}
-            if not self.should_stop():
+            if self._lineup_info.get("manual"):
+                if self._lineup_info["confirmed"]:
+                    self.log("  续跑沿用此前人工确认的卡组，跳过识别")
+            elif not self.should_stop():
                 self.on_progress(8, "检查并准备原始向日葵 / 变身茄子 / 白萝卜卡组")
                 rgb, self._lineup_info = self._ensure_seed_lineup(rgb)
                 if not self._lineup_info.get("prepared"):
                     # 新选卡组在 _ensure_seed_lineup 返回前已校验；复用旧卡组在这里补唯一一次启动校验。
                     self._verify_deck(rgb)
+                self._deck_checked = True
                 self.log("  ✅ 启动时卡组校验完成：本次运行仅检查这一次，后续各轮不再重复读卡槽")
             self._checkpoint()
         else:

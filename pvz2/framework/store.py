@@ -877,6 +877,7 @@ class Store:
     def request_preemption(self, task_id: str, reason: str) -> dict:
         """调度器到期抢占：与用户取消共用协作停止位，但单独标记原因。"""
         with self._conn() as c:
+            c.execute("BEGIN IMMEDIATE")
             row = c.execute("SELECT status,preempt_requested FROM tasks WHERE id=?", (task_id,)).fetchone()
             if row is None:
                 return {"ok": False, "error": "任务不存在"}
@@ -884,7 +885,9 @@ class Store:
                 return {"ok": False, "error": f"任务当前状态 {row['status']} 不能抢占"}
             if row["preempt_requested"]:
                 return {"ok": True, "already": True, "status": row["status"]}
-            new_status = "cancel_requested" if row["status"] == "running" else row["status"]
+            if row["status"] == "cancel_requested":
+                return {"ok": False, "error": "用户已请求停止，不再抢占续跑"}
+            new_status = "cancel_requested"
             c.execute("UPDATE tasks SET cancel_requested=1,preempt_requested=1,status=? WHERE id=?", (new_status, task_id))
             c.execute("INSERT INTO task_events(task_id,ts,level,message) VALUES(?,?,?,?)",
                       (task_id, now_iso(), "warning", reason))
