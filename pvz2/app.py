@@ -237,7 +237,9 @@ class AppService:
         if active:
             if active["feature"] == "adventure" and active["action"] == "plan_cycle":
                 return
-            if active["feature"] == "coinfarm" and plan["status"] == "active" and plan["settings"].get("preempt_coinfarm", True):
+            # 已由用户请求停止的任务不能再标记为探险抢占，否则会意外续跑。
+            if (active["feature"] == "coinfarm" and active["status"] == "running"
+                    and plan["status"] == "active" and plan["settings"].get("preempt_coinfarm", True)):
                 res = self.store.request_preemption(active["id"], "探险计划到期：请求在当前轮金币结算并回地图后暂停，稍后续跑剩余轮数")
                 if res.get("ok"):
                     self.store.set_planner_state(phase="preempt_requested", preempted_task_id=active["id"],
@@ -557,8 +559,10 @@ class AppService:
         if not preempted or not settings.get("resume_interrupted", True) or settings.get("preempt_coinfarm", True) is False:
             self.store.set_planner_state(preempted_task_id=None)
             return
-        if t["status"] == "cancelled" and t.get("result"):
-            requested = int((t.get("payload") or {}).get("rounds", 0) or 0)
+        # 金币任务安全收尾后 TaskWorker 写入 stopped；兼容旧的 cancelled 状态。
+        if t["status"] in ("stopped", "cancelled") and t.get("result"):
+            payload = t.get("payload") or {}
+            requested = int(payload.get("rounds", 0) or 0)
             completed = int(t["result"].get("completed_rounds") or 0)
             remaining = max(0, requested - completed) if requested > 0 else 0
             if requested > 0 and remaining <= 0:
@@ -566,8 +570,12 @@ class AppService:
                 return
             nt_payload = {"rounds": remaining, "resume_of": tid}
             # 关机选择属于整项金币工作：被探险抢占只是分段，最后一段完成仍按选项收尾。
-            if (t.get("payload") or {}).get("shutdown_after") is True:
+            if payload.get("shutdown_after") is True:
                 nt_payload["shutdown_after"] = True
+            if payload.get("manual_lineup") is True:
+                nt_payload["manual_lineup"] = True
+                lineup = t["result"].get("lineup") or {}
+                nt_payload["manual_confirmed"] = lineup.get("manual") is True and lineup.get("confirmed") is True
             nt = self.store.create_task("coinfarm", "run", nt_payload, priority=45)
             self.store.set_planner_state(preempted_task_id=None, resumed_task_id=nt["id"])
             self.worker.wake()
@@ -585,7 +593,7 @@ class AppService:
                 id="coinfarm", name="金币工坊", tagline="任意世界自动定位 · 空卡组自动重选 · 变身原始向日葵金币流",
                 description="从任意世界读18页星系绿点索引走最短路线到功夫世界、找第18天；卡组为空或错误时自动清空并慢滚识别选原始向日葵→变身茄子→白萝卜，补满8槽。操作解锁后单条ADB脚本以18ms节奏连续种三列15株灰色复制体并立即开战，约1秒；扩展划屏至x=1340收集到金币读数稳定、暂停重开循环，结束安全返回功夫世界地图。",
                 status="ready", icon="coins", accent="#ffd05a", order=5,
-                actions=(ActionSpec("run", "开始刷金币", "可指定轮数；rounds=0 表示连续循环直到请求停止。"),),
+                actions=(ActionSpec("run", "开始刷金币", "可指定轮数或连续循环。人工选卡时请在模拟器选好卡并点击右下角「开始战斗」，后续自动复用。"),),
             ),
             {"run": self._run_coinfarm},
         )
@@ -989,8 +997,13 @@ class AppService:
         payload = task.get("payload") or {}
         rounds = payload.get("rounds", cfg.get("rounds_default", 0))
         shutdown_after = payload.get("shutdown_after", False)
-        if not isinstance(shutdown_after, bool):
-            raise StepError("shutdown_after 必须是布尔值")
+        manual_lineup = payload.get("manual_lineup", False)
+        manual_confirmed = payload.get("manual_confirmed", False)
+        for key in ("shutdown_after", "manual_lineup", "manual_confirmed"):
+            if not isinstance(payload.get(key, False), bool):
+                raise StepError(f"{key} 必须是布尔值")
+        if manual_confirmed and not (manual_lineup and payload.get("resume_of")):
+            raise StepError("人工选卡确认状态仅可由探险续跑继承")
         if isinstance(rounds, bool) or not isinstance(rounds, int) or rounds < 0 or rounds > int(cfg.get("rounds_max", 30)):
             raise StepError(f"rounds 必须是 0（连续直到手动停）或 1..{cfg.get('rounds_max', 30)}")
         tid = task["id"]
@@ -1030,7 +1043,10 @@ class AppService:
                 on_progress=lambda p, s: rt.progress(p, s),
                 on_checkpoint=save_checkpoint,
             )
-            result = controller.run(rounds=rounds)
+            if manual_lineup:
+                result = controller.run(rounds=rounds, manual_lineup=True, manual_confirmed=manual_confirmed)
+            else:
+                result = controller.run(rounds=rounds)
             interrupted_by_planner = self.store.is_preempt_requested(tid)
             result["interrupted_by_planner"] = interrupted_by_planner
             result["shutdown_after"] = shutdown_after

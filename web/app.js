@@ -87,7 +87,7 @@ const cfDom = {
   view: $("#coinfarmView"), nav: $("#navCoinfarm"), navAdventure: $("#navAdventure"), crumb: $("#crumbCurrent"),
   heroState: $("#cfHeroState"), rounds: $("#cfRounds"), start: $("#cfStart"), startLabel: $("#cfStartLabel"),
   customRounds: $("#cfCustomRounds"), customRound: $("#cfCustomRound"),
-  shutdownAfter: $("#cfShutdownAfter"),
+  manualLineup: $("#cfManualLineup"), shutdownAfter: $("#cfShutdownAfter"),
   stop: $("#cfStop"), balance: $("#cfBalance"), balanceNote: $("#cfBalanceNote"), topBalance: $("#coinTopBalance"),
   lastGain: $("#cfLastGain"), lastGainNote: $("#cfLastGainNote"), totalRounds: $("#cfTotalRounds"),
   lastRunNote: $("#cfLastRunNote"), history: $("#cfHistory"),
@@ -1262,19 +1262,25 @@ function renderCourtyard() {
   }).join("") : `<p class="signin-empty">暂无记录</p>`;
 }
 
+function waitingForManualLineup(task) {
+  return task?.feature === "coinfarm" && task.status === "running" &&
+    task.payload?.manual_lineup === true && (task.current_step || "").startsWith("等待人工选卡");
+}
+
 function renderCoinfarm() {
   if (!overview || !cfDom.view) return;
   const info = overview.coinfarm || {};
   const latest = info.latest_run || null;
   const active = overview.active_task || null;
   const activeCoin = !!active && active.feature === "coinfarm";
+  const waiting = waitingForManualLineup(active);
   const busy = !!active;
   const finished = [latest, ...(info.history || [])].find((r) => r && r.status !== "running") || null;
   const shown = finished || latest;
 
   let stateText = "等待启动", stateClass = "is-idle";
   if (activeCoin) {
-    stateText = active.status === "cancel_requested" ? "正在安全收尾…" : "自动化循环中";
+    stateText = active.status === "cancel_requested" ? "正在安全收尾…" : waiting ? "等待人工选卡" : "自动化循环中";
     stateClass = "is-running";
   } else if (busy) {
     stateText = "设备任务占用中";
@@ -1311,16 +1317,23 @@ function renderCoinfarm() {
   cfDom.customRound.classList.toggle("is-invalid", customInvalid);
   cfDom.customRound.classList.toggle("is-disabled", busy);
   cfDom.customRounds.disabled = busy;
+  if (activeCoin) cfDom.manualLineup.checked = active.payload?.manual_lineup === true;
+  cfDom.manualLineup.disabled = busy;
+  cfDom.manualLineup.closest("label").classList.toggle("is-waiting", waiting);
   if (activeCoin && active.payload && typeof active.payload.shutdown_after === "boolean") {
     cfDom.shutdownAfter.checked = active.payload.shutdown_after;
   }
   cfDom.shutdownAfter.disabled = busy;
   cfDom.start.disabled = busy || selectedRounds === null;
-  cfDom.startLabel.textContent = customInvalid ? "请输入 1–500 的整数轮数" : activeCoin ? "金币工坊执行中…" : busy ? "设备任务占用中…" : "开始刷金币";
+  cfDom.startLabel.textContent = waiting ? "请在模拟器选卡"
+    : activeCoin ? "金币工坊执行中…" : busy ? "设备任务占用中…"
+    : customInvalid ? "请输入 1–500 的整数轮数" : "开始刷金币";
   const stopping = activeCoin && active.status === "cancel_requested";
   cfDom.stop.hidden = !activeCoin;
   cfDom.stop.disabled = stopping;
-  cfDom.stop.querySelector("span").textContent = stopping ? "已请求停止 · 本轮结算中…" : "完成本轮后安全停止";
+  const stopLabel = stopping ? "正在安全收尾…" : waiting ? "停止选卡并返回地图" : "完成本轮后安全停止";
+  cfDom.stop.querySelector("span").textContent = stopLabel;
+  cfDom.cancel.textContent = stopLabel;
 
   const history = info.history || [];
   cfDom.history.innerHTML = history.length ? history.map((r) => {
@@ -1356,6 +1369,8 @@ function renderCoinfarmTask() {
   if (!overview || !cfDom.badge) return;
   const active = overview.active_task || null;
   const activeCoin = !!active && active.feature === "coinfarm";
+  const waiting = waitingForManualLineup(active);
+  cfDom.step.classList.toggle("is-waiting", waiting);
   const monitorTitle = $("#cfMonitorTitle");
   const renderOpenGameTask = (t, isActive) => {
     const [lab, cls] = TASK_STATUS[t.status] || [t.status, "badge-idle"];
@@ -1428,7 +1443,7 @@ function renderCoinfarmTask() {
   const t = active;
   const [lab, cls] = TASK_STATUS[t.status] || [t.status, "badge-running"];
   cfDom.badge.className = `task-badge ${cls}`;
-  cfDom.badge.textContent = lab;
+  cfDom.badge.textContent = waiting ? "等待人工选卡" : lab;
   cfDom.summary.innerHTML = `<b style="color:#dce8d5;font-weight:600">${esc(taskTitle(t))}</b> · <span style="font-family:var(--num);font-size:10px;color:#779486">#${esc(t.id)}</span>`;
   const pct = Math.max(0, Math.min(100, Number(t.progress) || 0));
   cfDom.bar.style.width = `${pct}%`;
@@ -1439,7 +1454,6 @@ function renderCoinfarmTask() {
   paintCoinfarmLog(t, events);
   cfDom.cancel.hidden = false;
   cfDom.cancel.disabled = t.status === "cancel_requested";
-  cfDom.cancel.textContent = t.status === "cancel_requested" ? "正在等待本轮安全停止点…" : "完成本轮后安全停止";
 }
 
 function formatWait(seconds) {
@@ -2010,10 +2024,11 @@ async function requestCoinfarmStart() {
   }
   cfDom.start.disabled = true;
   const shutdownAfter = !!cfDom.shutdownAfter.checked;
-  const msg = selectedRounds === 0
-    ? `金币工坊已开始：将连续种植、开战、划屏收金币并自动重开，直到你点安全停止。${shutdownAfter ? "安全停止回地图后将关闭游戏和MuMu模拟器。" : ""}`
-    : `金币工坊已开始：计划自动完成 ${selectedRounds} 轮，结束后自动回到功夫世界地图。${shutdownAfter ? `随后关闭游戏和MuMu模拟器。` : ""}`;
-  await submitTask("/api/coinfarm/run", { rounds: selectedRounds, shutdown_after: shutdownAfter }, msg);
+  const manualLineup = cfDom.manualLineup.checked;
+  const plan = selectedRounds === 0 ? "连续刷至手动停止" : `计划完成 ${selectedRounds} 轮`;
+  const guide = manualLineup ? "请等到出现「等待人工选卡」提示，再到模拟器选卡并点右下角「开始战斗」。" : "";
+  const msg = `金币工坊已启动，${plan}。${guide}${shutdownAfter ? "正常结束回地图后将关闭游戏和 MuMu 模拟器。" : ""}`;
+  await submitTask("/api/coinfarm/run", { rounds: selectedRounds, shutdown_after: shutdownAfter, manual_lineup: manualLineup }, msg);
 }
 
 async function requestCoinfarmCancel() {
@@ -2021,7 +2036,7 @@ async function requestCoinfarmCancel() {
   if (!active || active.feature !== "coinfarm") return;
   try {
     await api(`/api/tasks/${active.id}/cancel`, { method: "POST", body: "{}" });
-    toast("已发送停止请求：会在当前轮金币读数稳定、暂停并安全回到功夫世界地图后结束。", "info");
+    toast(waitingForManualLineup(active) ? "已请求停止选卡，请等待自动返回地图。" : "已请求停止，当前轮金币读数稳定后将暂停并返回功夫世界地图。", "info");
     await refreshData(false);
   } catch (err) { toast(err.message, "error"); await refreshData(true); }
 }
