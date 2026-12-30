@@ -17,6 +17,16 @@
     "activity": "com.talkweb.twOfflineSdk.activity.PermisionActivity",
     "login_mode": "wechat"
   },
+  "update": {
+    "enabled": true,
+    "auto_check": true,
+    "auto_download": true,
+    "manifest_url": "https://github.com/Lumen-ist/pvz2_game_worker/releases/latest/download/latest.json",
+    "startup_delay_seconds": 2.0,
+    "check_timeout_seconds": 8,
+    "download_timeout_seconds": 120,
+    "max_download_mb": 80
+  },
   "screen": {
     "width": 1920,
     "height": 1080

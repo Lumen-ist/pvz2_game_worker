@@ -1,6 +1,13 @@
 # 更新日志
 
-## [未发布] - 2026-12-30
+## [3.3.0] - 2026-12-30
+
+### 应用内同步更新与诊断反馈
+
+- **检查更新**：右上角新增“检查更新”。从 GitHub 最新 Release 的 `latest.json` 获取版本/说明；启动约2秒后自动检查并下载稳定版代码补丁，失败或断网不影响旧版本运行。
+- **安全下载**：仅接受受支持范围和路径的 ZIP（仅 `pvz2/ web/ assets/ tools/`），验证清单 schema、版本号、大小、SHA-256、包内 `pvz2/version.py`，拒绝路径穿越/符号链接；暂存 `updates/staging`，不覆盖 `data/ logs/ config.json runtime/ .venv/`。
+- **下次启动原子切换**：`tools/update_bootstrap.py` 在新后端导入前应用已校验补丁，先备份旧文件到 `updates/backup`，复制到临时文件再 `os.replace`，单文件失败自动回滚。下载完成后点击“重启更新”由 `tools/restart_console.py` 等旧进程退出并重启本地服务；也可关闭后下次双击启动生效。
+- **诊断包导出**：右上角“导出诊断”打开可选问题描述，导出 `logs/diagnostics/pvz2_diagnostics_v...zip`；含版本/系统/依赖、最近任务和最多6个失败任务事件、最后800条事件、web_server日志尾部、更新状态。默认不含截图；用户可选最多12张失败现场截图并排除登录/二维码相关图。本地脱敏用户目录/微信ID/令牌字段，不自动上传，用户通过微信发给开发者。
 
 ### 金币工坊：自动选卡不再固定24格，多账号植物列表可持续扫到底
 
@@ -92,3 +99,4 @@
 [3.1.0]: https://github.com/Lumen-ist/pvz2_game_worker/releases/tag/v3.1.0
 [3.2.0]: https://github.com/Lumen-ist/pvz2_game_worker/releases/tag/v3.2.0
 [3.2.1]: https://github.com/Lumen-ist/pvz2_game_worker/releases/tag/v3.2.1
+[3.3.0]: https://github.com/Lumen-ist/pvz2_game_worker/releases/tag/v3.3.0

@@ -105,7 +105,7 @@
             <p>仅本机 · <code>127.0.0.1</code></p>
           </div>
         </div>
-        <div class="side-version">GARDEN DESK <span>v3.1</span></div>
+        <div class="side-version">GARDEN DESK <span id="sideVersion">v3.3.0</span></div>
       </div>
     </aside>
 
@@ -123,6 +123,12 @@
           </div>
           <button class="btn btn-ghost" id="btnOpenGame" type="button" title="启动或接管游戏到稳定主界面">
             <svg class="icon"><use href="#i-gamepad"/></svg><span>启动 / 接管游戏</span>
+          </button>
+          <button class="btn btn-ghost" id="btnUpdate" type="button" title="检查 GitHub 最新版本；下载校验后在重启时生效">
+            <svg class="icon"><use href="#i-refresh"/></svg><span>检查更新</span>
+          </button>
+          <button class="btn btn-ghost" id="btnDiag" type="button" title="导出最近任务日志和错误文字，发送给开发者排查；默认不含截图">
+            <svg class="icon"><use href="#i-list"/></svg><span>导出诊断</span>
           </button>
           <button class="btn btn-gold" id="btnRefresh" type="button" hidden>
             <svg class="icon"><use href="#i-refresh"/></svg><span>同步探险状态</span>

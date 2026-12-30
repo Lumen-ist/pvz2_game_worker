@@ -5,6 +5,8 @@ from __future__ import annotations
 import copy
 import json
 import os
+import subprocess
+import sys
 import threading
 import time
 from collections import Counter
@@ -26,6 +28,7 @@ from .login_methods import (
 from .log_retention import clean_logs, normalized_policy, report_summary
 from .mumu_discovery import resolve_mumu_paths
 from .power_keepawake import SleepGuard
+from .updater import UpdateManager
 from .version import __version__
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -37,6 +40,8 @@ class AppService:
         self.logger = logger
         with open(os.path.join(ROOT, "config.json"), encoding="utf-8-sig") as f:
             self.config = json.load(f)
+        self.updater = UpdateManager(ROOT, self.config, logger=logger)
+        self._server_port = None
         self.mumu_paths = resolve_mumu_paths(self.config)
         self.registry = FeatureRegistry()
         self._register_features()
@@ -56,6 +61,7 @@ class AppService:
             self.worker.start()
             self._start_log_maintenance()
             self._start_adventure_planner()
+            self.updater.start_background_check()
         # 上次进程退出期间可能已在游戏里手工领取：启动时以已落盘的最新真实状态
         # 关闭过期的计划运行，避免显示有余次却被旧run预留扣成0。
         reconciled = self.store.reconcile_adventure_runs()
@@ -63,6 +69,7 @@ class AppService:
             logger(f"探险运行账本对账：{len(reconciled)}条已结束运行按最新实屏状态关闭（remaining attempts/同植物锁已释放）")
 
     def close(self):
+        self.updater.stop()
         self._maintenance_stop.set()
         self._planner_stop.set()
         self._planner_wake.set()
@@ -71,6 +78,42 @@ class AppService:
         if self._planner_thread is not None:
             self._planner_thread.join(timeout=2.0)
         self.worker.stop()
+
+    # ------------------------------------------------------- app update / feedback
+
+    def update_status(self) -> dict:
+        return self.updater.status()
+
+    def check_update(self) -> dict:
+        return self.updater.check()
+
+    def install_update_and_restart(self) -> dict:
+        """把已下载并校验的补丁应用到磁盘，然后让本机服务自行重启。"""
+        if self.store.active_task() is not None:
+            raise ValueError("当前有任务正在运行，请等待任务结束后再安装更新")
+        status = self.updater.status()
+        if not status.get("restart_required"):
+            raise ValueError("当前没有已下载的更新")
+        from tools.update_bootstrap import apply_pending_update
+        applied = apply_pending_update(ROOT)
+        self.updater._state.update(restart_required=False, downloaded_version=None,
+                                   update_available=False, applied_version=applied)
+        self.updater._save()
+        port = int(self._server_port or 8765)
+        helper = os.path.join(ROOT, "tools", "restart_console.py")
+        if os.path.isfile(helper) and getattr(sys, "frozen", False) is False:
+            flags = (getattr(subprocess, "DETACHED_PROCESS", 0) |
+                     getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0))
+            subprocess.Popen([sys.executable, helper, str(os.getpid()), str(port), sys.executable],
+                             cwd=ROOT, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL, creationflags=flags, close_fds=True)
+            threading.Timer(1.1, lambda: os._exit(0)).start()
+        return {"ok": True, "installed_version": applied, "restarting": os.path.isfile(helper),
+                "message": f"已安装 v{applied}，正在重启本地控制台"}
+
+    def export_diagnostics(self, **kwargs) -> dict:
+        from .diagnostics_export import export_diagnostics
+        return export_diagnostics(self, **kwargs)
 
     # ------------------------------------------------------------ housekeeping
 
@@ -1346,6 +1389,7 @@ class AppService:
             "friend_like": friend_like_info,
             "courtyard": courtyard_info,
             "log_retention": self.log_retention_state,
+            "update": self.update_status(),
             "adventure_planning": self.adventure_plan_payload(),
             "coinfarm": {
                 "latest_run": coinfarm_latest,

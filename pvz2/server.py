@@ -122,6 +122,16 @@ class Handler(BaseHTTPRequestHandler):
                 })
             elif path == "/api/overview":
                 self._json(200, self.service.overview())
+            elif path == "/api/update/status":
+                self._json(200, {"ok": True, **self.service.update_status()})
+            elif m := re.fullmatch(r"/api/diagnostics/file/(pvz2_diagnostics_v[0-9.]+_\d{8}_\d{6}_[0-9a-f]{6}\.zip)", path):
+                from .diagnostics_export import resolve_export
+                try:
+                    resolved = resolve_export(self.service, m.group(1))
+                except (ValueError, FileNotFoundError) as exc:
+                    raise ApiError(404, str(exc))
+                self._send(200, resolved.read_bytes(), "application/zip",
+                           {"Content-Disposition": f'attachment; filename="{resolved.name}"'})
             elif path == "/api/login-methods":
                 self._json(200, {"ok": True, **self.service.login_options()})
             elif path == "/api/catalog":
@@ -278,6 +288,25 @@ class Handler(BaseHTTPRequestHandler):
                     raise ApiError(400, "login_mode 必须是非空字符串")
                 info = self.service.set_login_mode(requested)
                 self._json(200, {"ok": True, **info})
+            elif path == "/api/update/check":
+                self._json(200, {"ok": True, **self.service.check_update()})
+            elif path == "/api/update/install-restart":
+                try:
+                    info = self.service.install_update_and_restart()
+                except ValueError as exc:
+                    raise ApiError(409, str(exc))
+                self._json(200, info)
+            elif path == "/api/diagnostics/export":
+                task_id = body.get("task_id")
+                if task_id is not None and not isinstance(task_id, str):
+                    raise ApiError(400, "task_id 必须是字符串")
+                include_shots = bool(body.get("include_shots", False))
+                note = str(body.get("note") or "")
+                try:
+                    info = self.service.export_diagnostics(task_id=task_id, include_shots=include_shots, note=note)
+                except ValueError as exc:
+                    raise ApiError(404, str(exc))
+                self._json(200, {"ok": True, **info})
             elif m := re.fullmatch(r"/api/tasks/([a-f0-9]+)/cancel", path):
                 res = self.service.store.cancel_task(m.group(1))
                 if not res.get("ok"):
@@ -304,6 +333,7 @@ def create_server(host="127.0.0.1", port=8765, db_path=None, start_worker=True, 
     service = AppService(db_path=db_path, start_worker=start_worker, logger=logger)
     httpd = LocalServer((host, int(port)), Handler)
     httpd.service = service  # type: ignore[attr-defined]
+    service._server_port = int(httpd.server_address[1])
     return httpd, service
 
 

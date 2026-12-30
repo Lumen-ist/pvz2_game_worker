@@ -63,6 +63,7 @@ let customRoundsActive = false;
 const CF_MAX_ROUNDS = 500;
 let loginChoice = null;
 let loginSubmitBusy = false;
+let updateChecking = false;
 
 const dom = {
   worlds: $("#worlds"), stats: $("#stats"), filters: $("#statusFilters"),
@@ -75,6 +76,7 @@ const dom = {
   squadIdle: $("#squadIdle"), squadTotal: $("#squadTotal"), squadDots: $("#squadDots"),
   lastSync: $("#lastSyncText"), onlineDot: $("#onlineDot"), onlineText: $("#onlineText"),
   btnRefresh: $("#btnRefresh"), btnOpenGame: $("#btnOpenGame"), toastRoot: $("#toastRoot"),
+  btnUpdate: $("#btnUpdate"), btnDiag: $("#btnDiag"), sideVersion: $("#sideVersion"),
   navActivityPulse: $("#navActivityPulse"),
   loginPicker: $("#loginPicker"), loginMethods: $("#loginPickerMethods"), loginHint: $("#loginPickerHint"),
   loginError: $("#loginPickerError"), loginConfirm: $("#loginPickerConfirm"), loginConfirmText: $("#loginPickerConfirmText"),
@@ -268,6 +270,89 @@ function renderHeader() {
     dom.navActivityPulse.hidden = !busy;
     dom.navActivityPulse.title = busy ? `正在执行：${taskTitle(overview.active_task)}` : "";
   }
+}
+
+function renderUpdateButton() {
+  if (!dom.btnUpdate) return;
+  const u = (overview && overview.update) || {};
+  const label = dom.btnUpdate.querySelector("span");
+  if (dom.sideVersion) dom.sideVersion.textContent = `v${overview.version || u.current_version || ""}`;
+  dom.btnUpdate.disabled = updateChecking;
+  dom.btnUpdate.classList.toggle("is-busy", updateChecking || Boolean(u.restart_required));
+  if (updateChecking) {
+    if (label) label.textContent = "检查中…";
+    dom.btnUpdate.title = "正在查询更新清单";
+  } else if (u.restart_required) {
+    if (label) label.textContent = `重启更新 v${u.downloaded_version || u.latest_version || ""}`;
+    dom.btnUpdate.title = `新版本 v${u.downloaded_version || u.latest_version} 已下载并通过校验；点击安装并重启本地服务`;
+  } else if (u.error) {
+    if (label) label.textContent = "更新检查失败";
+    dom.btnUpdate.title = `${u.error}（点击重试）`;
+  } else if (u.latest_version && u.latest_version === overview.version) {
+    if (label) label.textContent = `v${overview.version} · 最新`;
+    dom.btnUpdate.title = "当前已是最新版本";
+  } else {
+    if (label) label.textContent = "检查更新";
+    dom.btnUpdate.title = "检查 GitHub 最新版本；下载校验后在重启时生效";
+  }
+}
+
+async function waitForUpdatedServer(oldVersion) {
+  for (let i = 0; i < 40; i += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 1200));
+    try {
+      const r = await fetch("/api/health", { cache: "no-store" });
+      if (r.ok) { const h = await r.json(); if (h.version && h.version !== oldVersion) { location.reload(); return; } }
+    } catch (err) { /* 服务正在重启 */ }
+  }
+  toast("本地服务已请求重启，请稍后手动刷新页面。", "info");
+}
+
+async function checkForUpdates() {
+  if (updateChecking) return;
+  let u = (overview && overview.update) || {};
+  if (u.restart_required) {
+    if (!window.confirm(`新版本 v${u.downloaded_version || u.latest_version} 已下载并通过校验。\n现在安装并重启本地控制台吗？请确保没有正在执行的任务。`)) return;
+    const oldVersion = overview.version;
+    try {
+      const res = await api("/api/update/install-restart", { method: "POST", body: "{}" });
+      toast(res.message || "正在重启更新…", "success");
+      await waitForUpdatedServer(oldVersion);
+    } catch (err) { toast(err.message, "error"); await refreshData(true); }
+    return;
+  }
+  updateChecking = true; renderUpdateButton();
+  try {
+    u = await api("/api/update/check", { method: "POST", body: "{}" });
+    if (u.restart_required) {
+      toast(`新版本 v${u.downloaded_version || u.latest_version} 已下载，点击“重启更新”后生效。`, "success");
+    } else if (u.update_available) {
+      toast(`发现 v${u.latest_version}，但下载尚未完成：${u.error || "请稍后重试"}`, "error");
+    } else if (u.error) {
+      toast(u.error, "error");
+    } else {
+      toast(`当前 v${u.current_version} 已是最新版本。`, "success");
+    }
+  } catch (err) { toast(err.message, "error"); }
+  finally { updateChecking = false; await refreshData(true); }
+}
+
+async function exportDiagnostics() {
+  const note = window.prompt("导出诊断日志（默认只含文字日志，不含截图）\n可以简单描述遇到的问题，留空也可以：", "");
+  if (note === null) return;
+  const includeShots = window.confirm("是否包含最近12张失败现场截图？\n截图可能包含游戏昵称，确认后再发送给开发者。\n\n确定=包含截图    取消=只导出文字日志");
+  dom.btnDiag.disabled = true;
+  try {
+    const data = await api("/api/diagnostics/export", {
+      method: "POST", body: JSON.stringify({ note, include_shots: includeShots }),
+    });
+    const a = document.createElement("a");
+    a.href = data.download_url;
+    a.download = data.filename;
+    document.body.appendChild(a); a.click(); a.remove();
+    toast(`诊断包已导出：${data.filename}（${Math.max(1, Math.round(data.size / 1024))} KB）`, "success");
+  } catch (err) { toast(err.message, "error"); }
+  finally { dom.btnDiag.disabled = false; }
 }
 
 /* ───────────── 启动前选择登录方式 ───────────── */
@@ -1789,6 +1874,7 @@ async function plannerAction(action, message) {
 function renderAll() {
   if (!overview) return;
   renderHeader();
+  renderUpdateButton();
   renderStats();
   renderFilters();
   buildWorldOptions();
@@ -1965,6 +2051,8 @@ function resetFilters() {
 
 function bindEvents() {
   dom.btnRefresh.addEventListener("click", requestScan);
+  dom.btnUpdate.addEventListener("click", checkForUpdates);
+  dom.btnDiag.addEventListener("click", exportDiagnostics);
   dom.btnOpenGame.addEventListener("click", () => {
     if (overview && overview.active_task) return;
     openLoginPicker();

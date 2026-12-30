@@ -2,7 +2,7 @@
 
 植物大战僵尸2（MuMu 模拟器 / 国服）的本地自动化工作台，当前默认适配应用宝渠道 `com.tencent.tmgp.pvz2hdtxyyb`，同时保留官方渠道 `com.popcap.pvz2cthdbk`。
 
-**当前版本：[v3.2.1](https://github.com/Lumen-ist/pvz2_game_worker/releases/tag/v3.2.1)**（首个发行版：[v3.1.0](https://github.com/Lumen-ist/pvz2_game_worker/releases/tag/v3.1.0)） · [更新日志](CHANGELOG.md) · [发行与兼容性说明](docs/发行与兼容性_v3.1.0.md) · [第三方素材声明](NOTICE.md)
+**当前版本：[v3.3.0](https://github.com/Lumen-ist/pvz2_game_worker/releases/tag/v3.3.0)**（首次支持应用内更新；首个发行版：[v3.1.0](https://github.com/Lumen-ist/pvz2_game_worker/releases/tag/v3.1.0)） · [更新日志](CHANGELOG.md) · [发行与兼容性说明](docs/发行与兼容性_v3.1.0.md) · [第三方素材声明](NOTICE.md)
 
 这一版把原来零散的实验脚本升级为 **设备识别层 + 功能注册表 + SQLite 状态 + 串行任务队列 + 本地网页控制台**。目前完整可用的业务功能是「金币工坊」「植物探险」「每日签到」「好友点赞」，以及已离线接入、待实机点击确认的「创意庭院签到」；金币工坊已补齐**任意初始世界→功夫世界→第18天**全自动定位，以及**卡组被清空后的自动滚动识别选卡与保存复用**；植物探险已接入**40项实名/全解锁盘点、按启动时间/时长预测到期→只定位命中项→直接领取（不看广告）→次数/小队回写**；每日签到已接入自适应视觉状态机与前端，12月17日首次实机领取+20,000金币、同日重复请求被拦截。好友点赞已接入独立页面和现代任务：日常→好友→按颜色判断可点/已点→最多一次→确认回稳定主页。创意庭院签到：竞技弹窗矩形内实时定位位置可变的【创意庭院】→创作关卡读取游玩币/创作币→识别右上角×返回；三种日常已合并为前端「每日事务」页。
 
@@ -11,7 +11,7 @@
 ## 安装 Release（推荐）
 
 1. 安装 **Windows 10/11、Python 3.12 或 3.13（64 位，加入 PATH）**，以及 **MuMu 模拟器 12**。
-2. 下载并解压 Release 的 `pvz2_game_worker-v3.2.1-source.zip` 到任意可写目录（不要直接在压缩包里运行）。
+2. 下载并解压 Release 的 `pvz2_game_worker-v3.3.0-win64-portable.zip`（推荐，内置 Python）或 `pvz2_game_worker-v3.3.0-runtime.zip` 到任意可写目录。之后打开程序会自动检查 GitHub 最新版本，下载校验后点击右上角“重启更新”即可；不需要重新发压缩包。
 3. 双击 **`安装依赖.bat`**：自动创建 `.venv`、安装 `requirements.txt` 并运行 `tools\doctor.py` 环境诊断。
 4. MuMu 里安装 **植物大战僵尸2（国服）** 并先手动进入一次游戏，确认实名/公告已经处理并可到主界面。图形分辨率必须是 **1920×1080 横屏**。当前默认是应用宝渠道 `com.tencent.tmgp.pvz2hdtxyyb` 的 **微信登录**（`game.login_mode = "wechat"`），也支持 **QQ 登录**（需要账号主用手机QQ扫码授权）；旧官方渠道 `com.popcap.pvz2cthdbk` 的官方登录/TapTap 登录仍保留在登录方式列表中。
 5. 双击 **`启动花园事务台.bat`**，会优先使用 `.venv` 启动，浏览器打开 `http://127.0.0.1:8765/`。

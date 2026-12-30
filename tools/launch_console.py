@@ -133,6 +133,25 @@ def main() -> int:
             print("未自动接管游戏；请打开页面选择登录方式后再启动。")
         return 0
 
+    # 已由 updater 下载并通过 SHA-256 校验的代码补丁，在拉起新后端前应用。
+    # 必须先于新进程导入 pvz2：pythonw 本身只负责启动/重启，不运行业务代码。
+    try:
+        from tools.update_bootstrap import apply_pending_update
+
+        applied = apply_pending_update(ROOT)
+        if applied:
+            print(f"本次启动已应用更新 v{applied}。")
+    except Exception as exc:
+        try:
+            err_dir = ROOT / "updates"
+            err_dir.mkdir(exist_ok=True)
+            (err_dir / "apply_error.txt").write_text(
+                f"{datetime.now().astimezone().isoformat(timespec='seconds')} 应用更新失败，继续使用旧版本：{exc}\n",
+                encoding="utf-8",
+            )
+        except OSError:
+            pass
+
     # pythonw.exe 位于当前解释器旁时优先用它，保证桌面双击不闪控制台。
     exe = Path(sys.executable)
     pythonw = exe.with_name("pythonw.exe")
