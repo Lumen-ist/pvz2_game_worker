@@ -339,7 +339,9 @@ class Context:
         now = time.monotonic()
         if force or self._gray is None or now - self._t > 0.4:
             self._raw, self._rgb, self._gray = self.capture()
-            self._t = now
+            # 缓存从截屏完成起算。慢设备上 capture 自身可能超过 0.4s，
+            # 后续 rgb() 仍应返回刚校验过分辨率的同一帧。
+            self._t = time.monotonic()
         return self._gray
 
     def rgb(self):
