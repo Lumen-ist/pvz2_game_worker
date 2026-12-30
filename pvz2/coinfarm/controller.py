@@ -167,6 +167,10 @@ class CoinfarmController:
             return
         if self.package in focus:
             return
+        if focus.strip().lower() in ("", "null", "none", "unknown"):
+            # 部分 MuMu 版本/多 display 场景拿不到焦点名；游戏进程仍在时属于不可判定，
+            # 不能把“窗口没显示在电脑上”当成用户切出。后续截图识别/停止请求仍会保护流程。
+            return
         pid = ""
         pidof = getattr(adb, "pidof", None)
         if callable(pidof):

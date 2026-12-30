@@ -49,6 +49,24 @@ class CoinfarmRegressionTest(unittest.TestCase):
         with mock.patch.object(adb, "shell", return_value=text):
             self.assertIn("com.popcap.pvz2cthdbk", adb.current_focus())
 
+    def test_current_focus_skips_virtual_display_null_when_mumu_window_is_hidden(self):
+        adb = Adb("adb.exe")
+        # 2026-12-30 17:05 实机原样：隐藏 MuMu 窗口后先出现 1x1 display2 的 null，
+        # 后面才是真正 display0 的游戏焦点。不能把第一个 null 当成用户切出。
+        text = ("  Display: mDisplayId=2 rootTasks=0\n"
+                "  mCurrentFocus=null\n  mFocusedApp=null\n"
+                "  Display: mDisplayId=0 rootTasks=8\n"
+                "  mCurrentFocus=Window{41f8ec u0 com.popcap.pvz2cthdbk/com.popcap.pvz2cthddev.SexyAppActivity}\n"
+                "  mFocusedApp=ActivityRecord{b6a3489 u0 com.popcap.pvz2cthdbk/com.popcap.pvz2cthddev.SexyAppActivity t115}\n")
+        with mock.patch.object(adb, "shell", return_value=text):
+            self.assertIn("com.popcap.pvz2cthdbk", adb.current_focus())
+            self.assertEqual(adb.current_focus().lower().count("null"), 0)
+
+    def test_unknown_focus_alone_does_not_declare_user_interruption(self):
+        c = self.controller()
+        c.ctx.adb = types.SimpleNamespace(current_focus=lambda: "null", pidof=lambda pkg: "1234")
+        c._assert_game_active()  # 不抛异常；仅进程/真正其它窗口才判定异常
+
     def test_retry_can_accept_cumulative_actual_gain_above_single_round_cap(self):
         """漏中重试实际到账会累计：旧基准407,318后读到417,318是+10,000的真实余额。"""
         c = self.controller()

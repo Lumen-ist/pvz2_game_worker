@@ -1,5 +1,13 @@
 # 更新日志
 
+## [3.3.1] - 2026-12-30
+
+### 修复隐藏/最小化 MuMu 窗口被误判为用户离开游戏
+
+- **根因**：MuMu 窗口不显示在桌面时，`dumpsys window` 会先出现一个 1×1 虚拟 display（`mDisplayId=2`）的 `mCurrentFocus=null`，后面才是主 display0 的游戏 `Window{...com.popcap...}`。`Adb.current_focus()` 旧逻辑只取第一个正则匹配，因此返回 `null`；金币控制器把它当成用户手动切出，实际上游戏进程、前台 Activity、截图都正常。
+- **修复**：解析所有 `mCurrentFocus`，取最后一个非空非 `null` 的窗口；同时 `_assert_game_active()` 在只有未知/null 焦点且游戏进程仍活着时不再据此报“用户离开游戏”。若焦点确实显示桌面/其它应用，或游戏进程消失，仍分别报原有中断/崩溃错误，不降低安全边界。
+- **验证**：用报错现场的真实 `dumpsys window` 两段输出回归；修复后本机实读返回游戏 `Window{...com.popcap.pvz2cthdbk...}`。全量回归通过。该修复随 `v3.3.1` 更新包发布，已安装 `v3.3.0` 的用户可在程序内检查更新并重启生效。
+
 ## [3.3.0] - 2026-12-30
 
 ### 应用内同步更新与诊断反馈
@@ -100,3 +108,4 @@
 [3.2.0]: https://github.com/Lumen-ist/pvz2_game_worker/releases/tag/v3.2.0
 [3.2.1]: https://github.com/Lumen-ist/pvz2_game_worker/releases/tag/v3.2.1
 [3.3.0]: https://github.com/Lumen-ist/pvz2_game_worker/releases/tag/v3.3.0
+[3.3.1]: https://github.com/Lumen-ist/pvz2_game_worker/releases/tag/v3.3.1

@@ -95,10 +95,15 @@ class Adb:
 
     def current_focus(self) -> str:
         out = self.shell("dumpsys", "window")
-        # 焦点值形如 "Window{abc u0 com.popcap.pvz2cthdbk/...}"，窗口 token 与包名之间有空格。
-        # 旧正则只取到 "Window{abc"，导致无法判断当前前台应用。
-        m = re.search(r"mCurrentFocus=([^\r\n]+)", out)
-        return m.group(1).strip() if m else ""
+        # 焦点值形如 "Window{abc u0 com.popcap.pvz2cthdbk/...}"。
+        # MuMu 隐藏/最小化窗口时会额外出现一个 1x1 的虚拟 display(例如 mDisplayId=2)，
+        # 它先输出 "mCurrentFocus=null"，真正的 display0 焦点在后面。
+        # 不能拿第一个匹配值就认定游戏失焦，否则会把“窗口没显示在电脑上”误报为用户切出。
+        values = [m.group(1).strip() for m in re.finditer(r"mCurrentFocus=([^\r\n]+)", out)]
+        meaningful = [v for v in values if v and v.lower() not in ("null", "none")]
+        if meaningful:
+            return meaningful[-1]
+        return values[0] if values else ""
 
     def wm_size(self) -> tuple[int, int] | None:
         out = self.shell("wm", "size")
