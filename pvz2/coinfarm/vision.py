@@ -197,7 +197,12 @@ class CoinfarmVision:
         return score >= threshold, score
 
     def deck_scores(self, rgb):
-        """只在左侧第1/2/3槽的精确矩形中匹配，避免网格里的同款图标造成假阳性。"""
+        """只在左侧第1/2/3槽内匹配无阶数/无阳光数字的卡面，避免跨账号误报。
+
+        模板只保留植物脸部/主体图案，不含右侧的阶数徽章和阳光费用；
+        因此卡牌等级、阳光数、选中后的费用覆盖不会改变识别结果。
+        模板比槽位小，在当前槽矩形内取最高匹配分；不会搜索到其他槽位。
+        """
         out = {}
         for key, name in (
             ("original_sunflower", "deck_slot1_original_sunflower"),
@@ -207,15 +212,20 @@ class CoinfarmVision:
             x0, y0, x1, y1 = DECK_BOXES[key]
             roi = rgb[y0:y1, x0:x1]
             tpl = self.templates[name]
-            if roi.shape[0] != tpl.shape[0] or roi.shape[1] != tpl.shape[1]:
+            if roi.shape[0] < tpl.shape[0] or roi.shape[1] < tpl.shape[1]:
                 out[key] = -1.0
             else:
-                res = cv2.matchTemplate(self.gray(roi), tpl, cv2.TM_CCOEFF_NORMED)
-                out[key] = float(res[0, 0])
+                gray_roi = np.ascontiguousarray(self.gray(roi))
+                res = cv2.matchTemplate(gray_roi, tpl, cv2.TM_CCOEFF_NORMED)
+                out[key] = float(res.max())
         return out
 
     def find_seed_card(self, rgb: np.ndarray, key: str):
-        """在选植物滚动网格中定位目标卡，返回(分数, 脸中心, 左上角包围框)。"""
+        """在滚动网格中定位目标卡面，返回(分数, 脸中心, 左上角包围框)。
+
+        选卡模板同样裁掉了右侧阶数盾牌和阳光费用，只匹配植物本体图案；
+        返回框是“脸框”而不是完整卡牌外框，用来点击脸部中心及判断是否完整可见。
+        """
         tpl = self.seed_templates[key]
         x0, y0, x1, y1 = (200, 570, 1130, 950)
         roi = np.ascontiguousarray(rgb[y0:y1, x0:x1, :3])

@@ -155,7 +155,7 @@ class CoinfarmVisionTest(unittest.TestCase):
         self.assertLess(top_none[0], 0.5)
         for name, frame, threshold, center in [
             ("original", "59_seed_scroll_14.png", 0.95, (831, 776)),
-            ("imitater", "48_seed_scroll_03.png", 0.98, (482, 876)),
+            ("imitater", "48_seed_scroll_03.png", 0.98, (472, 876)),
             ("radish", "70_radish_ready_to_click.png", 0.90, (292, 815)),
         ]:
             score, got_center, box = self.v.find_seed_card(ref(frame), name)
@@ -167,8 +167,9 @@ class CoinfarmVisionTest(unittest.TestCase):
         # 三个模板互不混淆：原始帧上只命中正确目标。
         self.assertLess(self.v.find_seed_card(ref("59_seed_scroll_14.png"), "imitater")[0], 0.7)
         self.assertLess(self.v.find_seed_card(ref("48_seed_scroll_03.png"), "original")[0], 0.6)
-        # 已选中后图标会加盖红色禁用徽记，不能重新当作未选卡点击。
-        self.assertLess(self.v.find_seed_card(ref("64_after_select_orig.png"), "original")[0], 0.90)
+        # 识别模板已去掉右下角阶数/费用/禁用徽记区域：选中后植物本体仍能认出来，
+        # 防止流程误重复点击由阶段控制（选完原始向日葵后只找变身茄子和白萝卜）。
+        self.assertGreaterEqual(self.v.find_seed_card(ref("64_after_select_orig.png"), "original")[0], 0.95)
 
     def test_deck_slots_reject_grid_lookalikes_and_count_occupancy(self):
         self.assertEqual(self.v.deck_filled_count(ref("43_cleared_stable.png")), 0)
@@ -472,9 +473,14 @@ class CoinfarmControllerLogicTest(unittest.TestCase):
         c._verify_deck = lambda rgb: events.append("verified")
         c._ensure_seed_top = lambda: events.append("rewound-to-top") or object()
 
-        def scan(name, direction, progress):
-            events.append(f"scan:{name}:{direction}")
-            return object(), centers[name], 0.95, 14 if name == "original" else 10
+        def sweep(rgb, name, names, progress, sightings, *, fast=False):
+            events.append(f"scan:{name}:{'fast' if fast else 'slow'}")
+            hit = {"center": centers[name], "score": 0.95, "scroll_pos": 14 if name == "original" else 10,
+                   "global_row": 8, "view_col": 2, "fast": fast}
+            return rgb, hit, "found"
+
+        def observe(rgb, names, position, sightings, *, fast=False):
+            return {}
 
         def choose(name, rgb, center, score, step, expected_count):
             events.append(f"choose:{name}:expected{expected_count}")
@@ -488,16 +494,20 @@ class CoinfarmControllerLogicTest(unittest.TestCase):
             elif "清空" in why:
                 state["count"] = 0
 
-        c._scan_seed_card = scan
+        c._seed_sweep_forward = sweep
+        c._seed_observe = observe
+        c._seed_full_fast_scan = lambda rgb, name, progress, sightings: sweep(
+            rgb, name, (name,), progress, sightings, fast=True,
+        )
         c._click_seed_and_confirm = choose
         c._tap = tap
         rgb, info = c._ensure_seed_lineup(object())
         self.assertTrue(info["prepared"])
         self.assertEqual(state["count"], 8)
         self.assertEqual([e for e in events if e.startswith(("scan:", "choose:"))], [
-            "scan:original:forward", "choose:original:expected1",
-            "scan:imitater:reverse", "choose:imitater:expected2",
-            "scan:radish:forward", "choose:radish:expected3",
+            "scan:original:slow", "choose:original:expected1",
+            "scan:imitater:slow", "choose:imitater:expected2",
+            "scan:radish:fast", "choose:radish:expected3",
         ])
         self.assertEqual(events[0], "tap:80,1010")
         self.assertIn("rewound-to-top", events)

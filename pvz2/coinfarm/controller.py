@@ -55,6 +55,12 @@ class CoinfarmWorldLockedError(CoinfarmError):
     pass
 
 
+class SeedNotFoundError(CoinfarmError):
+    """已扫完整个选卡列表仍未找到所需植物；调用方负责安全退回主世界。"""
+
+    pass
+
+
 class _StopRequested(Exception):
     """内部控制流：当前处于可立即返回地图的安全点，停止本轮/重试。"""
 
@@ -629,51 +635,206 @@ class CoinfarmController:
 
     SEED_LABELS = {"original": "原始向日葵", "imitater": "变身茄子", "radish": "白萝卜"}
 
-    def _seed_scroll(self, direction: str):
+    def _seed_scroll(self, direction: str, fast: bool = False):
         cfg = self.cfg["seed_selection"]
-        points = cfg["scroll_forward"] if direction == "forward" else cfg["scroll_reverse"]
+        if fast:
+            points = cfg.get(f"fast_scroll_{direction}") or cfg[f"scroll_{direction}"]
+            settle = float(cfg.get("fast_scroll_settle_seconds", 0.55))
+        else:
+            points = cfg[f"scroll_{direction}"]
+            settle = float(cfg.get("scroll_settle_seconds", 0.72))
         self._swipe(*points)
-        time.sleep(float(cfg.get("scroll_settle_seconds", 0.72)))
+        time.sleep(settle)
+
+    @staticmethod
+    def _seed_grid_diff(a, b) -> float:
+        """只比较选卡网格区域；相同说明已经滚到边界或手势没有生效。"""
+        left = a[600:930, 220:1120].astype(np.int16)
+        right = b[600:930, 220:1120].astype(np.int16)
+        return float(np.abs(left - right).mean())
 
     def _ensure_seed_top(self):
         """向下慢拖回到列表顶端；以拖动前后网格像素差确认已停稳，而非假设。"""
         cfg = self.cfg["seed_selection"]
         prev = self.frame()
-        for attempt in range(1, int(cfg.get("max_top_rewinds", 32)) + 1):
-            a = prev[600:930, 220:1120].astype(np.int16)
+        for _ in range(1, int(cfg.get("max_top_rewinds", 64)) + 1):
             self._seed_scroll("reverse")
             cur = self.frame()
-            b = cur[600:930, 220:1120].astype(np.int16)
-            diff = float(np.abs(a - b).mean())
-            if diff <= float(cfg.get("top_stable_diff", 1.2)):
+            if self._seed_grid_diff(prev, cur) <= float(cfg.get("top_stable_diff", 1.2)):
+                self._seed_scroll_pos = 0
                 return cur
             prev = cur
         shot = self._save("coinfarm_seed_top_not_reached")
         raise CoinfarmError(f"选植物列表未能滚回顶端；现场：{shot}")
 
-    def _scan_seed_card(self, name: str, direction: str, progress: float):
+    def _seed_grid_position(self, hit) -> tuple[int, int]:
+        """把命中的卡面中心换算成当前可见网格的（行、列，1起）。"""
         cfg = self.cfg["seed_selection"]
-        threshold = float(cfg["match"][name])
-        label = self.SEED_LABELS[name]
-        max_steps = int(cfg.get("max_scan_steps", 24))
-        for step in range(max_steps + 1):
-            rgb = self.frame()
-            score, center, box = self.vision.find_seed_card(rgb, name)
-            visible = box["top"] >= 590 and box["top"] + box["height"] <= 940
-            if score >= threshold and visible:
+        x, y = hit["center"]
+        columns = cfg.get("grid_columns_x") or [292, 482, 662, 831, 1017]
+        col = min(range(len(columns)), key=lambda i: abs(x - columns[i])) + 1
+        pitch = float(cfg.get("grid_row_pitch", 156))
+        row = max(1, int((y - float(cfg.get("grid_row_anchor_y", 580))) // pitch) + 1)
+        return row, col
+
+    def _seed_match(self, rgb, name: str):
+        cfg = self.cfg["seed_selection"]
+        score, center, box = self.vision.find_seed_card(rgb, name)
+        fully_visible = (
+            box["top"] >= int(cfg.get("visible_top", 590))
+            and box["top"] + box["height"] <= int(cfg.get("visible_bottom", 940))
+        )
+        if score >= float(cfg["match"][name]) and fully_visible:
+            return {"score": float(score), "center": tuple(center), "box": dict(box)}
+        return None
+
+    def _seed_observe(self, rgb, names, position: int, sightings: dict, *, fast: bool = False):
+        """一帧内同时识别多个目标；顺路看到的卡只记录，不改变选择顺序。"""
+        hits = {}
+        for name in names:
+            hit = self._seed_match(rgb, name)
+            if hit is None:
+                continue
+            local_row, col = self._seed_grid_position(hit)
+            rec = {
+                **hit, "view_row": local_row, "view_col": col,
+                "scroll_pos": int(position), "global_row": int(position) + local_row,
+                "fast": bool(fast),
+            }
+            hits[name] = rec
+            if sightings is not None:
+                bucket = sightings.setdefault(name, [])
+                if not any(s["scroll_pos"] == rec["scroll_pos"] for s in bucket):
+                    bucket.append(rec)
+                if name == "radish":
+                    logged = getattr(self, "_seed_logged_cells", None)
+                    if logged is None:
+                        logged = set()
+                        self._seed_logged_cells = logged
+                    cell = (rec["global_row"], col)
+                    if cell not in logged:
+                        logged.add(cell)
+                        estimate = "（快扫估算）" if fast else ""
+                        self.log(
+                            f"  📍 顺路定位白萝卜：约第{rec['global_row']}行第{col}列{estimate}"
+                            f"（当前屏第{local_row}行，扫描位置{position}，模板分{rec['score']:.3f}）",
+                            level="success",
+                        )
+        return hits
+
+    def _seed_scroll_step(self, rgb, direction: str, *, fast: bool = False):
+        """滚一步并确认网格是否真的移动；没有移动时不改写位置计数。"""
+        cfg = self.cfg["seed_selection"]
+        self._seed_scroll(direction, fast=fast)
+        cur = self.frame()
+        diff = self._seed_grid_diff(rgb, cur)
+        moved = diff > float(cfg.get("bottom_stable_diff", cfg.get("top_stable_diff", 1.2)))
+        if moved:
+            step = 1 if direction == "forward" else -1
+            self._seed_scroll_pos = max(0, int(getattr(self, "_seed_scroll_pos", 0)) + step)
+        return cur, moved, diff
+
+    def _seed_best_sighting(self, name: str, sightings: dict, current: int):
+        # 快扫可能一次越过不止一行，其“位置”只是手势次数，不能当作精确定位坐标。
+        candidates = [s for s in (sightings.get(name) or []) if not s.get("fast")]
+        if not candidates:
+            return None
+        return min(candidates, key=lambda s: (abs(int(s["scroll_pos"]) - int(current)), -float(s["score"])))
+
+    def _seed_sweep_forward(self, rgb, target: str, names, progress: float,
+                            sightings: dict, *, fast: bool = False):
+        """从当前位置向下扫到视觉底部；每帧同时识别 names，命中即停，不猜行数。"""
+        cfg = self.cfg["seed_selection"]
+        label = self.SEED_LABELS[target]
+        limit = int(cfg.get("max_fast_scan_steps" if fast else "max_sweep_steps", 120))
+        confirmations = max(1, int(cfg.get("bottom_confirmations", 2)))
+        unchanged = 0
+        for step in range(limit + 1):
+            hits = self._seed_observe(rgb, names, int(getattr(self, "_seed_scroll_pos", 0)), sightings, fast=fast)
+            hit = hits.get(target)
+            if hit is not None:
+                mode = "受限快扫" if fast else "向下慢扫"
                 self.log(
-                    f"  🔎 {label}识别成功：慢滚{step}格后命中，模板分{score:.3f}，"
-                    f"图标中心{center}；框={box}",
+                    f"  🔎 {label}识别成功：{mode}到位置{hit['scroll_pos']}时命中，模板分{hit['score']:.3f}，"
+                    f"约第{hit['global_row']}行第{hit['view_col']}列，图标中心{hit['center']}",
                     level="success",
                 )
-                self._save(f"coinfarm_seed_{name}_visible")
-                return rgb, center, score, step
-            if step == max_steps:
-                break
-            self.on_progress(progress, f"选卡：{'向下' if direction == 'forward' else '回滚'}寻找{label}（{step}格）")
-            self._seed_scroll(direction)
-        shot = self._save(f"coinfarm_seed_{name}_not_found")
-        raise CoinfarmError(f"滚动{max_steps}格仍未识别到{label}（阈值{threshold}）；现场：{shot}")
+                self._save(f"coinfarm_seed_{target}_visible")
+                return rgb, hit, "found"
+            if step == limit:
+                return rgb, None, "limit"
+            self.on_progress(progress, f"选卡：向下列表寻找{label}（位置{getattr(self, '_seed_scroll_pos', 0)}）")
+            rgb, moved, _ = self._seed_scroll_step(rgb, "forward", fast=fast)
+            if moved:
+                unchanged = 0
+                continue
+            # 少数极短快扫可能没有被游戏接收：第一次无位移时用普通速度确认一次，避免把“没滑动”误判为到底。
+            if fast and unchanged == 0:
+                rgb, moved, _ = self._seed_scroll_step(rgb, "forward", fast=False)
+                if moved:
+                    unchanged = 0
+                    continue
+            unchanged += 1
+            if unchanged >= confirmations:
+                return rgb, None, "bottom"
+        return rgb, None, "limit"
+
+    def _seed_seek_recorded(self, rgb, name: str, sightings: dict, progress: float):
+        """按顺路记录的位置逐帧回找；这是有界定位，不是从顶端重新盲扫。"""
+        cfg = self.cfg["seed_selection"]
+        label = self.SEED_LABELS[name]
+        position = int(getattr(self, "_seed_scroll_pos", 0))
+        candidates = sorted(
+            [s for s in (sightings.get(name) or []) if not s.get("fast")],
+            key=lambda s: (abs(int(s["scroll_pos"]) - position), -float(s["score"])),
+        )
+        for candidate in candidates:
+            target_pos = int(candidate["scroll_pos"])
+            while True:
+                hit = self._seed_observe(rgb, (name,), position, sightings).get(name)
+                if hit is not None:
+                    return rgb, hit
+                if position == target_pos:
+                    break
+                direction = "forward" if target_pos > position else "reverse"
+                self.on_progress(
+                    progress,
+                    f"选卡：按记录定位{label}（第{candidate['global_row']}行第{candidate['view_col']}列，"
+                    f"位置{position}→{target_pos}）",
+                )
+                rgb, moved, _ = self._seed_scroll_step(rgb, direction)
+                position = int(getattr(self, "_seed_scroll_pos", 0))
+                if not moved:
+                    break
+        return rgb, None
+
+    def _seed_full_fast_scan(self, rgb, name: str, progress: float, sightings: dict):
+        """记录的坐标没追上时：回顶端，再用小幅度快滚把整个列表从头扫到底。"""
+        label = self.SEED_LABELS[name]
+        self.on_progress(progress, f"自动配卡：回到顶端，准备受限快滚全表寻找{label}")
+        rgb = self._ensure_seed_top()
+        self._seed_scroll_pos = 0
+        self.log(
+            f"  🔁 已回到选卡列表顶端：开始受限快滚全表寻找{label}（每次固定小幅度，逐帧核对，到视觉底部才停）",
+            level="warning",
+        )
+        return self._seed_sweep_forward(rgb, name, (name,), progress, sightings, fast=True)
+
+    def _seed_missing_message(self, name: str, reason: str, threshold: float) -> str:
+        where = "已滚动到选卡列表底部" if reason == "bottom" else "达到安全扫描上限且仍未确认到底"
+        return f"{where}仍未识别到{self.SEED_LABELS[name]}（模板阈值{threshold:.2f}）"
+
+    def _cleanup_seed_not_found(self, reason: str):
+        """选卡阶段无法继续时，用既有暂停→退出→确认路径回到功夫世界地图。"""
+        self.log(f"  ⚠ {reason}；现在通过暂停菜单安全返回主世界地图", level="warning")
+        previous = self._stop_checks_suspended
+        self._stop_checks_suspended = True
+        try:
+            info = self._exit_to_map()
+        finally:
+            self._stop_checks_suspended = previous
+        self.log("  🗺 已确认返回主世界地图并结束本次金币任务；已完成轮次和收益保留", level="warning")
+        return info
 
     def _click_seed_and_confirm(self, name: str, rgb, center, score, step: int, expected_count: int):
         label = self.SEED_LABELS[name]
@@ -771,20 +932,99 @@ class CoinfarmController:
         evidence_cleared = self._save("coinfarm_lineup_cleared")
         self.log(f"  🧹 已清空旧卡牌并确认左侧8槽为空；留证 {evidence_cleared}")
         self.on_progress(8.05, "自动配卡：滚动列表回顶端")
-        rgb = self._ensure_seed_top()
-        # 必须按用户验证过的顺序：先原向日葵，变身茄子才会变成正确的灰色复制体。
-        rgb, center, score, orig_step = self._scan_seed_card("original", "forward", 8.1)
-        rgb = self._click_seed_and_confirm("original", rgb, center, score, orig_step, 1)
-        evidence_orig = self._save("coinfarm_lineup_original_selected")
-        self.on_progress(8.3, "自动配卡：回滚寻找并选择变身茄子")
-        rgb, center, score, imit_step = self._scan_seed_card("imitater", "reverse", 8.3)
-        rgb = self._click_seed_and_confirm("imitater", rgb, center, score, imit_step, 2)
-        evidence_imit = self._save("coinfarm_lineup_imitater_selected")
-        self.log("  ✅ 变身茄子已复制为灰色原始向日葵（界面暂显示费用0，进场/重开后为65）")
-        self.on_progress(8.55, "自动配卡：寻找并选择白萝卜")
-        rgb, center, score, radish_step = self._scan_seed_card("radish", "forward", 8.55)
-        rgb = self._click_seed_and_confirm("radish", rgb, center, score, radish_step, 3)
-        evidence_radish = self._save("coinfarm_lineup_radish_selected")
+        sightings = {}
+        self._seed_logged_cells = set()
+        cfg = self.cfg["seed_selection"]
+        try:
+            rgb = self._ensure_seed_top()
+            self._seed_scroll_pos = 0
+            # 必须按用户验证过的顺序选：先原向日葵，变身茄子才会变成正确的灰色复制体。
+            # 但“看”可以并行：从顶端向下找原始向日葵时，每帧同时识别三个目标并记录位置。
+            self.on_progress(8.1, "自动配卡：向下寻找原始向日葵（同时记录变身茄子和白萝卜位置）")
+            rgb, orig_hit, orig_reason = self._seed_sweep_forward(
+                rgb, "original", ("original", "imitater", "radish"), 8.1, sightings,
+            )
+            if orig_hit is None:
+                self._save("coinfarm_seed_original_not_found")
+                raise SeedNotFoundError(self._seed_missing_message(
+                    "original", orig_reason, float(cfg["match"]["original"]),
+                ))
+            orig_step = int(orig_hit["scroll_pos"])
+            rgb = self._click_seed_and_confirm(
+                "original", rgb, orig_hit["center"], orig_hit["score"], orig_step, 1,
+            )
+            evidence_orig = self._save("coinfarm_lineup_original_selected")
+
+            self.on_progress(8.3, "自动配卡：寻找并选择变身茄子")
+            imit_hit = self._seed_observe(
+                rgb, ("imitater", "radish"), self._seed_scroll_pos, sightings,
+            ).get("imitater")
+            if imit_hit is None:
+                best = self._seed_best_sighting("imitater", sightings, self._seed_scroll_pos)
+                if best is not None:
+                    self.log(
+                        f"  🧭 途中已定位变身茄子：约第{best['global_row']}行第{best['view_col']}列；"
+                        f"当前滚动位置{self._seed_scroll_pos}，按记录位置前往",
+                    )
+                    rgb, imit_hit = self._seed_seek_recorded(rgb, "imitater", sightings, 8.3)
+            if imit_hit is not None:
+                imit_reason = "found"
+            elif sightings.get("imitater"):
+                rgb, imit_hit, imit_reason = self._seed_full_fast_scan(rgb, "imitater", 8.3, sightings)
+            else:
+                # 第一遍只扫到原始向日葵；若此前没有看到变身茄子，它只可能在当前位置下方，继续向下而非默认反向。
+                rgb, imit_hit, imit_reason = self._seed_sweep_forward(
+                    rgb, "imitater", ("imitater", "radish"), 8.3, sightings,
+                )
+                if imit_hit is None and imit_reason == "bottom":
+                    # 极少数选框动画造成首遍漏检：回顶快扫兜底，仍找不到才报错。
+                    rgb, imit_hit, imit_reason = self._seed_full_fast_scan(rgb, "imitater", 8.3, sightings)
+            if imit_hit is None:
+                self._save("coinfarm_seed_imitater_not_found")
+                raise SeedNotFoundError(self._seed_missing_message(
+                    "imitater", imit_reason, float(cfg["match"]["imitater"]),
+                ))
+            imit_step = int(imit_hit["scroll_pos"])
+            rgb = self._click_seed_and_confirm(
+                "imitater", rgb, imit_hit["center"], imit_hit["score"], imit_step, 2,
+            )
+            evidence_imit = self._save("coinfarm_lineup_imitater_selected")
+            self.log("  ✅ 变身茄子已复制为灰色原始向日葵（界面暂显示费用0，进场/重开后为65）")
+
+            self.on_progress(8.55, "自动配卡：按记录定位并选择白萝卜")
+            radish_hit = self._seed_observe(
+                rgb, ("radish",), self._seed_scroll_pos, sightings,
+            ).get("radish")
+            if radish_hit is None:
+                best = self._seed_best_sighting("radish", sightings, self._seed_scroll_pos)
+                if best is not None:
+                    self.log(
+                        f"  🧭 已提前看到白萝卜：约第{best['global_row']}行第{best['view_col']}列；"
+                        f"当前滚动位置{self._seed_scroll_pos}，按记录位置快速前往",
+                        level="success",
+                    )
+                    rgb, radish_hit = self._seed_seek_recorded(rgb, "radish", sightings, 8.55)
+            if radish_hit is None:
+                # 记录的位置没有追上，或前两段过程中从未看到白萝卜：回到顶端，受限快滚全表重找。
+                rgb, radish_hit, radish_reason = self._seed_full_fast_scan(rgb, "radish", 8.55, sightings)
+            else:
+                radish_reason = "found"
+            if radish_hit is None:
+                self._save("coinfarm_seed_radish_not_found")
+                raise SeedNotFoundError(self._seed_missing_message(
+                    "radish", radish_reason, float(cfg["match"]["radish"]),
+                ))
+            radish_step = int(radish_hit["scroll_pos"])
+            rgb = self._click_seed_and_confirm(
+                "radish", rgb, radish_hit["center"], radish_hit["score"], radish_step, 3,
+            )
+            evidence_radish = self._save("coinfarm_lineup_radish_selected")
+        except SeedNotFoundError as exc:
+            try:
+                self._cleanup_seed_not_found(str(exc))
+            except Exception as cleanup_exc:
+                raise CoinfarmError(f"{exc}；自动返回主世界地图也失败：{cleanup_exc}") from cleanup_exc
+            raise SeedNotFoundError(f"{exc}；已自动返回功夫世界主地图") from exc
         self.on_progress(8.8, "自动配卡：任意补满余下5个卡槽")
         for i, (x, y) in enumerate(cfg["fill_points"], 1):
             before = self.vision.deck_filled_count(rgb)
@@ -808,7 +1048,16 @@ class CoinfarmController:
         info = {
             "prepared": True, "reused_saved": False,
             "seconds": round(time.monotonic() - t0, 2),
+            "scroll_positions": {"original": orig_step, "imitater": imit_step, "radish": radish_step},
             "scroll_steps": {"original_forward": orig_step, "imitater_reverse": imit_step, "radish_forward": radish_step},
+            "sightings": {
+                name: [
+                    {"scroll_pos": s["scroll_pos"], "row": s["global_row"], "col": s["view_col"],
+                     "score": round(s["score"], 3), "fast": s["fast"]}
+                    for s in sightings.get(name, [])
+                ]
+                for name in ("original", "imitater", "radish")
+            },
             "evidence": {"cleared": evidence_cleared, "original": evidence_orig, "imitater": evidence_imit,
                          "radish": evidence_radish, "full": evidence_full},
         }
