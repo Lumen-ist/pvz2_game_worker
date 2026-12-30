@@ -33,10 +33,10 @@ class CoinfarmVisionTest(unittest.TestCase):
         self.assertEqual(len({tuple(c) for c in cells}), 15)
         self.assertEqual({x for x, _ in cells}, {705, 844, 982})
         self.assertEqual(len({y for _, y in cells}), 5)
-        # 三列同步速种：18ms均匀间隔；正式路径不再逐株等OCR。
+        # 三列同步速种：按配置均匀间隔；正式路径不再逐株等OCR。
         self.assertEqual(self.cfg["coinfarm"]["plant_sun_cost"], 65)
         self.assertEqual(self.cfg["coinfarm"]["burst_expected_plants"], 15)
-        self.assertEqual(self.cfg["coinfarm"]["tap_gap_seconds"], 0.018)
+        self.assertEqual(self.cfg["coinfarm"]["tap_gap_seconds"], 0.052)
         self.assertEqual(self.cfg["coinfarm"]["round_yield_cap"], 5000)
         self.assertEqual(self.cfg["coinfarm"]["round_timeout_seconds"], 60.0)
         self.assertGreaterEqual(self.cfg["coinfarm"]["stable_samples"], 2)
@@ -277,8 +277,9 @@ class CoinfarmControllerLogicTest(unittest.TestCase):
         self.assertEqual(result["target_plants"], 15)
         self.assertEqual(result["strategy"], "continuous_three_column_burst")
         self.assertEqual(result["sent_taps"], 31)
-        self.assertEqual(result["tap_gap_seconds"], 0.018)
-        self.assertIsNone(result["plants_observed"], "实际橙色株数在金色结算后独立测量")
+        gap = self.cfg["coinfarm"]["tap_gap_seconds"]
+        self.assertEqual(result["tap_gap_seconds"], gap)
+        self.assertIsNone(result["plants_observed"], "实际株数在开战确认帧核对")
         self.assertEqual(len(c.ctx.adb.calls), 1, "整批15株与开战只用一个ADB shell；不逐株截图/OCR")
         script = c.ctx.adb.calls[0][1]
         card = tuple(self.cfg["coinfarm"]["cards"]["imitater"])
@@ -289,7 +290,7 @@ class CoinfarmControllerLogicTest(unittest.TestCase):
         taps = [tuple(map(int, m)) for m in re.findall(r"input tap (\d+) (\d+)", script)]
         self.assertEqual(taps, expected)
         self.assertEqual(len(taps), 31)
-        self.assertEqual(script.count("sleep 0.018"), 29, "30个输入+开战之间始终是18ms均匀节奏")
+        self.assertEqual(script.count(f"sleep {gap:g}"), 29, "30个输入之间使用相同间隔")
         self.assertTrue(script.endswith("input tap 1660 155"))
         self.assertEqual(script.count("input tap"), 31)
         self.assertNotIn("1838 1002", script)
@@ -410,7 +411,7 @@ class CoinfarmControllerLogicTest(unittest.TestCase):
                 c = self.controller()
                 c._run_sweeps = lambda: (19, 3.5)
                 c.frame = lambda: object()
-                c._save = lambda tag: tag + ".png"
+                c._save = lambda tag, **kw: tag + ".png"
                 it = iter(readings)
                 c.vision = types.SimpleNamespace(read_counter=lambda rgb: next(it))
                 with mock.patch("pvz2.coinfarm.controller.time.sleep", lambda _: None):
@@ -423,7 +424,7 @@ class CoinfarmControllerLogicTest(unittest.TestCase):
         c = self.controller()
         c._run_sweeps = lambda: (19, 3.5)
         c.frame = lambda: object()
-        c._save = lambda tag: tag + ".png"
+        c._save = lambda tag, **kw: tag + ".png"
         readings = [CounterReading(True, 420000 + i * 100, str(420000 + i * 100), f"fp-{i}") for i in range(20)]
         it = iter(readings)
         c.vision = types.SimpleNamespace(read_counter=lambda rgb: next(it))
@@ -444,7 +445,7 @@ class CoinfarmControllerLogicTest(unittest.TestCase):
         c = self.controller()
         c._run_sweeps = mock.Mock(return_value=(19, 3.5))
         c.frame = lambda: object()
-        c._save = lambda tag: tag + ".png"
+        c._save = lambda tag, **kw: tag + ".png"
         absent = CounterReading(False, None, "", "")
         c.vision = types.SimpleNamespace(read_counter=lambda rgb: absent)
         with mock.patch("pvz2.coinfarm.controller.time.sleep", lambda _: None):
@@ -661,7 +662,7 @@ class CoinfarmControllerLogicTest(unittest.TestCase):
         c.last_known_balance = 6_444_704
         c._run_sweeps = lambda: (19, 3.5)
         c.frame = lambda: object()
-        c._save = lambda tag: tag + ".png"
+        c._save = lambda tag, **kw: tag + ".png"
         readings = [
             CounterReading(True, 6704, "6704", "fp-partial-a"),
             CounterReading(True, 64497, "64,497", "fp-partial-b"),
@@ -688,7 +689,7 @@ class CoinfarmControllerLogicTest(unittest.TestCase):
         c.last_known_balance = 6_200_000
         c._run_sweeps = lambda: (19, 3.5)
         c.frame = lambda: object()
-        c._save = lambda tag: tag + ".png"
+        c._save = lambda tag, **kw: tag + ".png"
         readings = [
             CounterReading(True, 6_999_999, "6,999,999", "fp-digit-glitch"),
             CounterReading(True, 650000, "650,000", "fp-missing-leading"),
@@ -711,7 +712,7 @@ class CoinfarmControllerLogicTest(unittest.TestCase):
         c.last_known_balance = 1_000_000
         c._run_sweeps = mock.Mock(return_value=(19, 3.5))
         c.frame = lambda: object()
-        c._save = lambda tag: tag + ".png"
+        c._save = lambda tag, **kw: tag + ".png"
         a = CounterReading(True, 1_005_000, "1,005,000", "fp-final")
         it = iter([a, a, a, a])  # 周期1短确认两次；周期2仍同值；周期3仍同值才达2/2
         c.vision = types.SimpleNamespace(read_counter=lambda rgb: next(it))
@@ -731,7 +732,7 @@ class CoinfarmControllerLogicTest(unittest.TestCase):
         c.in_pause_menu = False
         c.frame = lambda: object()
         c.should_stop = lambda: False
-        c._save = lambda tag: tag + ".png"
+        c._save = lambda tag, **kw: tag + ".png"
         c.vision = types.SimpleNamespace(
             has_chooser=lambda rgb: True,
             has_pause_menu=lambda rgb: c.in_pause_menu,

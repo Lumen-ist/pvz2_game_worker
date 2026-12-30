@@ -158,10 +158,11 @@ class CoinfarmVision:
         return float(reg.mean()) if reg.size else 0.0
 
     def is_purple_button(self, rgb: np.ndarray, box: tuple[int, int, int, int], min_fraction=0.25) -> bool:
-        a = rgb.astype(np.int16)
+        x0, y0, x1, y1 = box
+        a = rgb[y0:y1, x0:x1].astype(np.int16)
         r, g, b = a[..., 0], a[..., 1], a[..., 2]
         purple = (b > 130) & ((b - g) > 45) & ((r - g) > 15) & (r > 80)
-        return self._fraction(purple, box) >= min_fraction
+        return (float(purple.mean()) if purple.size else 0.0) >= min_fraction
 
     def has_continue_prompt(self, rgb):
         # “通关条件”奶油面板 + 正中紫色【继续】同时存在才算；只按紫色会把滚动中的选卡图标误认成继续。
