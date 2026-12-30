@@ -1,5 +1,15 @@
 # 更新日志
 
+## [3.4.1] - 2026-12-31
+
+### 金币工坊：更稳的三列速种与更快的收币（贡献者 LuoQue-tian，PR #2）
+
+- 按 MuMu 1920×1080 实机测试调整默认节奏：`tap_gap_seconds` 0.018→0.052、`ready_settle_seconds` 4.3→2.0、`trigger_verify_seconds` 0.35→1.1、`start_delay_seconds` 1.45→3.6、`sweep.duration_ms` 160→105。目标是在设备较慢时稳定种满三列，并通过提前首批收币时机减少复扫。
+- 开战确认帧同时读取阳光消耗：默认每株65阳光，2,500→1,525 核对为15株；费用不同可改 `coinfarm.plant_sun_cost`。读数缺失、扣费不能整除或数量越界显示“株数未确认”并继续收币，不把估算当事实。收币仍保留完整19条扫线、余额稳定性/消失确认与重开循环，移除结算后易被动画遮挡的橙色花瓣计数。
+- 截图缓存从采集完成时起算，复用选卡稳定首帧、按钮区域局部检测和识别成功的金币证据帧；失败时仍保存原始判定帧。兼容旧回归桩函数的关键字参数。
+- 贡献者实测：同为6轮，平均每轮含重开51.8→42.2秒，第2–6轮每分钟金币4,054→7,109，调整后6轮全部5,000/轮（合计30,000）。这是单台模拟器实测，不同设备与掉落会有差异。
+- **旧配置自动迁移**：内置的 `AppService` 若发现五项节奏参数仍完全等于 v3.4.0 出厂默认值，会在内存中切换为新默认节奏；用户改过其中任意值时保持原配置不覆盖。`config.json` 不写回。本次为补丁版本，不提升主/次版本号，GitHub 自动更新到 v3.4.1 即可。
+
 ## [3.4.0] - 2026-12-30
 
 ### 金币工坊开战过渡复核与首轮人工选卡（贡献者 LuoQue-tian，PR #1）
@@ -119,3 +129,4 @@
 [3.3.0]: https://github.com/Lumen-ist/pvz2_game_worker/releases/tag/v3.3.0
 [3.3.1]: https://github.com/Lumen-ist/pvz2_game_worker/releases/tag/v3.3.1
 [3.4.0]: https://github.com/Lumen-ist/pvz2_game_worker/releases/tag/v3.4.0
+[3.4.1]: https://github.com/Lumen-ist/pvz2_game_worker/releases/tag/v3.4.1

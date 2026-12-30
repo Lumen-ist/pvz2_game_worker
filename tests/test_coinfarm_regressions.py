@@ -73,7 +73,7 @@ class CoinfarmRegressionTest(unittest.TestCase):
         c.last_known_balance = 407_318
         c._run_sweeps = lambda: (19, 3.5)
         c.frame = lambda: object()
-        c._save = lambda tag: tag + ".png"
+        c._save = lambda tag, **kw: tag + ".png"
         final = CounterReading(True, 417_318, "417,318", "fp-cumulative")
         absent = CounterReading(False, None, "", "")
         it = iter([final, final, absent, absent, absent])
@@ -257,7 +257,7 @@ class CoinfarmRegressionTest(unittest.TestCase):
         c._start_setup = lambda: None
         c._burst_and_trigger = lambda rn: {"trigger_at": -1000.0, "verified_plants": None}
         c.frame = lambda: object()
-        c._save = lambda tag: tag + ".png"
+        c._save = lambda tag, **kw: tag + ".png"
         c.vision = types.SimpleNamespace(is_ready_banner=lambda rgb, threshold=0.94: (False, 0.0))
         calls = []
 
@@ -298,7 +298,7 @@ class CoinfarmRegressionTest(unittest.TestCase):
         c.on_progress = lambda p, s: None
         c.should_stop = lambda: state["cancel"]
         c.frame = lambda: object()
-        c._save = lambda tag: tag + ".png"
+        c._save = lambda tag, **kw: tag + ".png"
         c.vision = types.SimpleNamespace(
             has_chooser=lambda rgb: True,
             has_pause_menu=lambda rgb: c.in_pause_menu,

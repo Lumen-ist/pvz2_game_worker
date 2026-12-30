@@ -40,6 +40,18 @@ class AppService:
         self.logger = logger
         with open(os.path.join(ROOT, "config.json"), encoding="utf-8-sig") as f:
             self.config = json.load(f)
+        # v3.4.0 旧便携包的用户配置仍是旧节奏。只有五项都保持出厂默认时才迁移，
+        # 不覆盖用户自行调过的任何参数。
+        co = self.config.setdefault("coinfarm", {})
+        sweep = co.setdefault("sweep", {})
+        old_cadence = (1.45, 4.3, 0.35, 0.018, 160)
+        new_cadence = (3.6, 2.0, 1.1, 0.052, 105)
+        if (co.get("start_delay_seconds"), co.get("ready_settle_seconds"),
+                co.get("trigger_verify_seconds"), co.get("tap_gap_seconds"),
+                sweep.get("duration_ms")) == old_cadence:
+            co.update(start_delay_seconds=new_cadence[0], ready_settle_seconds=new_cadence[1],
+                      trigger_verify_seconds=new_cadence[2], tap_gap_seconds=new_cadence[3])
+            sweep["duration_ms"] = new_cadence[4]
         self.updater = UpdateManager(ROOT, self.config, logger=logger)
         self._server_port = None
         self.mumu_paths = resolve_mumu_paths(self.config)
