@@ -139,12 +139,12 @@ class DiagnosticsAndUiTest(unittest.TestCase):
             if hasattr(e,"read"): return e.code,e.headers,e.read()
             raise
     def test_update_status_ui_wiring_and_diagnostics_export_download(self):
-        st,_,raw=self.request("/api/update/status"); self.assertEqual(st,200); d=json.loads(raw); self.assertEqual(d["current_version"],"3.3.1"); self.assertEqual(d["manifest_url"].split("/")[-1],"latest.json")
-        st,_,raw=self.request("/api/overview"); ov=json.loads(raw); self.assertIn("update",ov); self.assertEqual(ov["update"]["current_version"],"3.3.1")
+        st,_,raw=self.request("/api/update/status"); self.assertEqual(st,200); d=json.loads(raw); self.assertEqual(d["current_version"],"3.4.0"); self.assertEqual(d["manifest_url"].split("/")[-1],"latest.json")
+        st,_,raw=self.request("/api/overview"); ov=json.loads(raw); self.assertIn("update",ov); self.assertEqual(ov["update"]["current_version"],"3.4.0")
         st,_,raw=self.request("/api/diagnostics/export","POST",{"note":"金币识别失败<test>","include_shots":False}); self.assertEqual(st,200,raw); info=json.loads(raw); self.assertTrue(info["filename"].endswith(".zip")); self.assertGreater(info["size"],100)
         st,h,blob=self.request(info["download_url"]); self.assertEqual(st,200); self.assertEqual(h["Content-Type"],"application/zip")
         z=zipfile.ZipFile(io.BytesIO(blob)); names=set(z.namelist()); self.assertIn("report.json",names); self.assertIn("tasks.json",names); self.assertIn("README_诊断包.txt",names)
-        report=json.loads(z.read("report.json")); self.assertEqual(report["app_version"],"3.3.1"); self.assertEqual(report["user_note"],"金币识别失败<test>")
+        report=json.loads(z.read("report.json")); self.assertEqual(report["app_version"],"3.4.0"); self.assertEqual(report["user_note"],"金币识别失败<test>")
         html=self.request("/")[2].decode("utf-8"); js=self.request("/web/app.js")[2].decode("utf-8")
         for token in ('id="btnUpdate"', 'id="btnDiag"', 'id="sideVersion"'): self.assertIn(token,html)
         for token in ("checkForUpdates", "exportDiagnostics", "/api/update/check", "/api/update/install-restart", "/api/diagnostics/export"): self.assertIn(token,js)
