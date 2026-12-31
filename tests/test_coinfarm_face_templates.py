@@ -28,7 +28,7 @@ class FaceOnlyTemplateTest(unittest.TestCase):
 
     def test_all_identity_templates_exclude_right_badge_and_cost_columns(self):
         # 原模板分别宽 118/100/118 与 176，包含了阶数盾牌及全部/部分费用数字。
-        self.assertEqual(self.v.seed_templates["original"].shape[1::-1], (82, 66))
+        self.assertEqual(self.v.seed_templates["original"].shape[1::-1], (78, 66))
         self.assertEqual(self.v.seed_templates["imitater"].shape[1::-1], (80, 67))
         self.assertEqual(self.v.seed_templates["radish"].shape[1::-1], (76, 69))
         self.assertEqual(self.v.templates["deck_slot1_original_sunflower"].shape, (111, 76))
@@ -54,6 +54,16 @@ class FaceOnlyTemplateTest(unittest.TestCase):
             self.assertLess(self.v.templates[template_name].shape[1], 100)
 
         self.assertGreaterEqual(self.v.find_seed_card(ref("50_seed_scroll_05.png"), "radish")[0], 0.95)
+
+    def test_reads_sun_cost_from_sunflower_card_instead_of_assuming_65(self):
+        rgb = ref("59_seed_scroll_14.png")
+        score, _, box = self.v.find_seed_card(rgb, "original")
+        self.assertGreater(score, 0.95)
+        self.assertEqual(self.v.read_seed_cost(rgb, box), 65)
+        self.assertEqual(self.v.read_deck_sunflower_cost(ref("76_deck_filled_new.png")), 65)
+        # 原始向日葵脸部模板不再夹带右侧费用数字：宽度必须止于OCR区域之前。
+        self.assertEqual(box["width"], 78)
+        self.assertEqual(box["left"] + box["width"], 868)
 
     def test_seed_matching_ignores_changed_badge_and_cost_pixels_on_real_frames(self):
         # 在真实命中帧上，把右侧原来的阶数/费用/禁用徽记列整片改成随机噪声；

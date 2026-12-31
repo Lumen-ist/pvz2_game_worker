@@ -118,6 +118,7 @@ class CoinfarmController:
         self._completed = 0
         self._lineup_info: dict = {"prepared": False, "reused_saved": False, "filled_count": 0}
         self._deck_checked = False
+        self._detected_sun_cost: int | None = None
         self._exit_info: dict = {}
         self._stopped_by_user = False
         self._run_t0 = time.monotonic()
@@ -929,8 +930,14 @@ class CoinfarmController:
             and scores["imitater_sunflower"] >= 0.82 and scores["white_radish"] >= 0.88
         )
         if already_ok:
+            reader = getattr(self.vision, "read_deck_sunflower_cost", None)
+            deck_cost = reader(rgb) if callable(reader) else None
+            if deck_cost is not None:
+                self._detected_sun_cost = deck_cost
+                self.log(f"  💰 已从左侧向日葵卡面读取阳光费用：{deck_cost}（用于种植株数核对）")
             self.log("  ♻ 卡组已是上次保存的完整目标阵容，跳过重选直接复用")
             return rgb, {"prepared": False, "reused_saved": True, "filled_count": count,
+                         "plant_sun_cost": self._detected_sun_cost,
                          "deck_scores": {k: round(v, 4) for k, v in scores.items()}}
         self.log(
             f"  🧹 卡组未就绪（已填{count}/8），开始全自动选卡："
@@ -969,6 +976,11 @@ class CoinfarmController:
                     "original", orig_reason, float(cfg["match"]["original"]),
                 ))
             orig_step = int(orig_hit["scroll_pos"])
+            reader = getattr(self.vision, "read_seed_cost", None)
+            detected_cost = reader(rgb, orig_hit["box"]) if callable(reader) else None
+            if detected_cost is not None:
+                self._detected_sun_cost = detected_cost
+                self.log(f"  💰 已从选卡中的原始向日葵卡面读取阳光费用：{detected_cost}")
             rgb = self._click_seed_and_confirm(
                 "original", rgb, orig_hit["center"], orig_hit["score"], orig_step, 1,
             )
@@ -1067,6 +1079,7 @@ class CoinfarmController:
         info = {
             "prepared": True, "reused_saved": False,
             "seconds": round(time.monotonic() - t0, 2),
+            "plant_sun_cost": self._detected_sun_cost,
             "scroll_positions": {"original": orig_step, "imitater": imit_step, "radish": radish_step},
             "scroll_steps": {"original_forward": orig_step, "imitater_reverse": imit_step, "radish_forward": radish_step},
             "sightings": {
@@ -1099,6 +1112,11 @@ class CoinfarmController:
             self._assert_game_active()
             rgb = self.frame()
             if self.vision.is_ready_banner(rgb, 0.95)[0]:
+                reader = getattr(self.vision, "read_deck_sunflower_cost", None)
+                deck_cost = reader(rgb) if callable(reader) else None
+                if deck_cost is not None:
+                    self._detected_sun_cost = deck_cost
+                    self.log(f"  💰 已从左侧原始向日葵卡面读取阳光费用：{deck_cost}")
                 self._lineup_info["confirmed"] = True
                 self.log("  ✅ 已确认人工选卡并进入准备场，本次任务后续自动复用，不再检查卡组", level="success")
                 self._checkpoint()
@@ -1421,7 +1439,8 @@ class CoinfarmController:
         """只用收集前的画面核对扣费。费用或读数不符时保留未知，不打断收币。"""
         before = trigger.get("sun_before")
         after = self.vision.read_sun(rgb).value if before is not None else None
-        cost = int(self.cfg.get("plant_sun_cost", 65))
+        detected_cost = getattr(self, "_detected_sun_cost", None)
+        cost = int(detected_cost or self.cfg.get("plant_sun_cost", 65))
         target = len(self.cfg["cells"])
         count = None
         if (isinstance(before, int) and isinstance(after, int)
@@ -1429,13 +1448,15 @@ class CoinfarmController:
             plants, remainder = divmod(before - after, cost)
             if not remainder and 0 < plants <= target:
                 count = plants
-        trigger.update(sun_after=after, verified_plants=count, plants_observed=count)
+        trigger.update(sun_after=after, verified_plants=count, plants_observed=count,
+                       sun_cost=cost, sun_cost_source="card_ocr" if detected_cost else "config")
         label = f"{count}/{target} 株" if count is not None else "株数未确认"
         self.log(
             f"  🌱 种植核对：{label}（阳光 {before if before is not None else '?'} → "
-            f"{after if after is not None else '?'}，每株 {cost}）",
+            f"{after if after is not None else '?'}，每株 {cost}，来源：{'卡面OCR' if detected_cost else '配置回退'}）",
             level="success" if count == target else "warning",
-            data={"sun_before": before, "sun_after": after, "verified_plants": count},
+            data={"sun_before": before, "sun_after": after, "verified_plants": count,
+                  "sun_cost": cost, "sun_cost_source": "card_ocr" if detected_cost else "config"},
         )
 
     def _confirm_burst_start(self, trigger: dict):
@@ -2019,6 +2040,11 @@ class CoinfarmController:
             if self._lineup_info.get("manual"):
                 if self._lineup_info["confirmed"]:
                     self.log("  续跑沿用此前人工确认的卡组，跳过识别")
+                    reader = getattr(self.vision, "read_deck_sunflower_cost", None)
+                    deck_cost = reader(rgb) if callable(reader) else None
+                    if deck_cost is not None:
+                        self._detected_sun_cost = deck_cost
+                        self.log(f"  💰 已从左侧原始向日葵卡面读取阳光费用：{deck_cost}")
             elif not self.should_stop():
                 self.on_progress(8, "检查并准备原始向日葵 / 变身茄子 / 白萝卜卡组")
                 rgb, self._lineup_info = self._ensure_seed_lineup(rgb)

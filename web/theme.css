@@ -1403,3 +1403,12 @@ body.login-picker-open { overflow: hidden; }
   .courtyard-currencies { grid-template-columns: 1fr; }
   .currency-icon { width: 50px; height: 50px; }
 }
+
+/* 金币工坊：本机点击节奏设置 */
+.cf-timing-panel { margin-top: 8px; padding: 8px 10px; border: 1px solid #dbe4d2; border-radius: 9px; background: rgba(248, 251, 244, .9); }
+.cf-timing-panel > label { display: flex; align-items: baseline; gap: 8px; color: #365141; font-size: 11px; }
+.cf-timing-panel small { color: #73877a; font-size: 10px; }
+.cf-timing-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-top: 6px; color: #496451; font-size: 11px; }
+.cf-timing-controls input { width: 64px; height: 31px; padding: 0 7px; border: 1px solid #bccfbe; border-radius: 7px; color: #274433; font: 700 12px var(--num); background: #fff; }
+.cf-timing-controls input:disabled { opacity: .55; }
+.cf-timing-panel #cfTimingVerdict { display: block; margin-top: 5px; line-height: 1.5; }

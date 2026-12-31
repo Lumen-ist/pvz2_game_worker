@@ -139,16 +139,37 @@ class DiagnosticsAndUiTest(unittest.TestCase):
             if hasattr(e,"read"): return e.code,e.headers,e.read()
             raise
     def test_update_status_ui_wiring_and_diagnostics_export_download(self):
-        st,_,raw=self.request("/api/update/status"); self.assertEqual(st,200); d=json.loads(raw); self.assertEqual(d["current_version"],"3.4.1"); self.assertEqual(d["manifest_url"].split("/")[-1],"latest.json")
-        st,_,raw=self.request("/api/overview"); ov=json.loads(raw); self.assertIn("update",ov); self.assertEqual(ov["update"]["current_version"],"3.4.1")
+        st,_,raw=self.request("/api/update/status"); self.assertEqual(st,200); d=json.loads(raw); self.assertEqual(d["current_version"],"3.4.2"); self.assertEqual(d["manifest_url"].split("/")[-1],"latest.json")
+        st,_,raw=self.request("/api/overview"); ov=json.loads(raw); self.assertIn("update",ov); self.assertEqual(ov["update"]["current_version"],"3.4.2")
         st,_,raw=self.request("/api/diagnostics/export","POST",{"note":"金币识别失败<test>","include_shots":False}); self.assertEqual(st,200,raw); info=json.loads(raw); self.assertTrue(info["filename"].endswith(".zip")); self.assertGreater(info["size"],100)
         st,h,blob=self.request(info["download_url"]); self.assertEqual(st,200); self.assertEqual(h["Content-Type"],"application/zip")
         z=zipfile.ZipFile(io.BytesIO(blob)); names=set(z.namelist()); self.assertIn("report.json",names); self.assertIn("tasks.json",names); self.assertIn("README_诊断包.txt",names)
-        report=json.loads(z.read("report.json")); self.assertEqual(report["app_version"],"3.4.1"); self.assertEqual(report["user_note"],"金币识别失败<test>")
+        report=json.loads(z.read("report.json")); self.assertEqual(report["app_version"],"3.4.2"); self.assertEqual(report["user_note"],"金币识别失败<test>")
         html=self.request("/")[2].decode("utf-8"); js=self.request("/web/app.js")[2].decode("utf-8")
         for token in ('id="btnUpdate"', 'id="btnDiag"', 'id="sideVersion"'): self.assertIn(token,html)
         for token in ("checkForUpdates", "exportDiagnostics", "/api/update/check", "/api/update/install-restart", "/api/diagnostics/export"): self.assertIn(token,js)
         self.assertEqual(self.request("/api/diagnostics/file/not-valid.zip")[0],404)
+
+    def test_coinfarm_timing_bounds_persistence_and_one_round_trial(self):
+        self.service._timing_override = str(self.tmp / "coinfarm_timing.json")
+        self.assertEqual(self.service.overview()["coinfarm"]["timing"]["tap_gap_ms"],
+                         round(self.service.config["coinfarm"]["tap_gap_seconds"] * 1000, 1))
+        for bad in (11, 121, "52", True, None):
+            st, _, _ = self.request("/api/coinfarm/timing", "POST", {"tap_gap_ms": bad})
+            self.assertEqual(st, 400, bad)
+        st, _, raw = self.request("/api/coinfarm/timing", "POST", {"tap_gap_ms": 18})
+        self.assertEqual(st, 200, raw)
+        info = json.loads(raw); self.assertEqual(info["tap_gap_ms"], 18.0)
+        self.assertAlmostEqual(self.service.config["coinfarm"]["tap_gap_seconds"], 0.018)
+        self.assertTrue(Path(self.service._timing_override).is_file())
+        st, _, raw = self.request("/api/coinfarm/timing", "POST", {"tap_gap_ms": 31.5, "trial": True})
+        self.assertEqual(st, 202, raw)
+        info = json.loads(raw); self.assertEqual(info["task"]["feature"], "coinfarm")
+        self.assertEqual(info["task"]["payload"]["rounds"], 1)
+        self.assertEqual(info["task"]["payload"]["timing_trial"]["tap_gap_ms"], 31.5)
+        self.assertAlmostEqual(self.service.config["coinfarm"]["tap_gap_seconds"], 0.0315)
+        ov = self.request("/api/overview")[2].decode("utf-8")
+        self.assertIn("timing", json.loads(ov)["coinfarm"])
 
 
 if __name__=="__main__": unittest.main()

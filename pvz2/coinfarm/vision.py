@@ -236,6 +236,25 @@ class CoinfarmVision:
         h, w = tpl.shape[:2]
         return float(mx), (left + w // 2, top + h // 2), {"left": left, "top": top, "width": w, "height": h}
 
+    def read_seed_cost(self, rgb: np.ndarray, box: dict) -> int | None:
+        """读取选卡网格里原始向日葵右下角的阳光费用数字；不依赖本机固定65。"""
+        left, top, width, height = (int(box[k]) for k in ("left", "top", "width", "height"))
+        x0, y0 = left + width - 6, top + height - 24
+        x1, y1 = min(rgb.shape[1], left + 138), min(rgb.shape[0], top + height + 28)
+        if x1 <= x0 or y1 <= y0:
+            return None
+        reading = self._recognize_roi(rgb, (x0, y0, x1, y1), 205)
+        if reading.present and reading.value is not None and 1 <= reading.value <= 999:
+            return int(reading.value)
+        return None
+
+    def read_deck_sunflower_cost(self, rgb: np.ndarray) -> int | None:
+        """从左侧第1槽已选原始向日葵的右下角读费用，供人工选卡/续跑使用。"""
+        reading = self._recognize_roi(rgb, (112, 180, 184, 226), 205)
+        if reading.present and reading.value is not None and 1 <= reading.value <= 999:
+            return int(reading.value)
+        return None
+
     def deck_filled_count(self, rgb: np.ndarray) -> int:
         """左侧8槽占用数：亮度有变化且内部有足够密度的真实卡面边缘。
 

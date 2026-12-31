@@ -178,6 +178,16 @@
                     <input id="cfShutdownAfter" type="checkbox">
                     <span class="cf-shutdown-copy"><strong>刷完金币后关闭游戏和MuMu模拟器</strong><small>仅正常结束后执行；失败、未跑满或被探险计划抢占时不会关闭设备。</small></span>
                   </label>
+                  <div class="cf-timing-panel" aria-label="本机种植节奏">
+                    <label for="cfTapGap"><strong>本机种植节奏</strong><small>每次点击间隔，范围 12–120ms；推荐先试 18ms 或 52ms</small></label>
+                    <div class="cf-timing-controls">
+                      <input id="cfTapGap" type="number" inputmode="decimal" min="12" max="120" step="1" aria-label="点击间隔毫秒">
+                      <span>ms</span>
+                      <button class="btn btn-ghost btn-sm" id="cfSaveTiming" type="button">保存节奏</button>
+                      <button class="btn btn-gold btn-sm" id="cfTrialTiming" type="button">保存并试跑1轮</button>
+                    </div>
+                    <small id="cfTimingVerdict">按本机实测调整；试跑看阳光扣费株数与本轮金币，不会长期自动试跑。</small>
+                  </div>
                   <div class="cf-actions">
                     <button class="cf-start-btn" id="cfStart" type="button" title="运行前请将游戏停在任意世界地图、功夫世界地图或选植物界面">
                       <span class="cf-start-icon"><svg class="icon"><use href="#i-play"/></svg></span>

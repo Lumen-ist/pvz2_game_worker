@@ -64,6 +64,8 @@ const CF_MAX_ROUNDS = 500;
 let loginChoice = null;
 let loginSubmitBusy = false;
 let updateChecking = false;
+let timingDirty = false;
+let timingBusy = false;
 
 const dom = {
   worlds: $("#worlds"), stats: $("#stats"), filters: $("#statusFilters"),
@@ -88,6 +90,7 @@ const cfDom = {
   heroState: $("#cfHeroState"), rounds: $("#cfRounds"), start: $("#cfStart"), startLabel: $("#cfStartLabel"),
   customRounds: $("#cfCustomRounds"), customRound: $("#cfCustomRound"),
   manualLineup: $("#cfManualLineup"), shutdownAfter: $("#cfShutdownAfter"),
+  tapGap: $("#cfTapGap"), saveTiming: $("#cfSaveTiming"), trialTiming: $("#cfTrialTiming"), timingVerdict: $("#cfTimingVerdict"),
   stop: $("#cfStop"), balance: $("#cfBalance"), balanceNote: $("#cfBalanceNote"), topBalance: $("#coinTopBalance"),
   lastGain: $("#cfLastGain"), lastGainNote: $("#cfLastGainNote"), totalRounds: $("#cfTotalRounds"),
   lastRunNote: $("#cfLastRunNote"), history: $("#cfHistory"),
@@ -1335,6 +1338,19 @@ function renderCoinfarm() {
   cfDom.stop.querySelector("span").textContent = stopLabel;
   cfDom.cancel.textContent = stopLabel;
 
+  const timing = info.timing || {};
+  if (cfDom.tapGap && timing.tap_gap_ms != null) {
+    if (!timingDirty && document.activeElement !== cfDom.tapGap) cfDom.tapGap.value = timing.tap_gap_ms;
+    cfDom.tapGap.disabled = busy || timingBusy;
+    cfDom.saveTiming.disabled = busy || timingBusy;
+    cfDom.trialTiming.disabled = busy || timingBusy;
+    let verdict = `当前 ${timing.tap_gap_ms}ms · 合格参考：种植≥${timing.target_plants_min}/15 且本轮金币≥${timing.target_coins_min}`;
+    const trial = timing.last_trial;
+    if (trial) verdict += ` · 最近试跑（${trial.tap_gap_ms}ms）：${trial.verdict}`;
+    cfDom.timingVerdict.textContent = verdict;
+    cfDom.timingVerdict.style.color = trial && trial.passed ? "#23734d" : trial && trial.status !== "running" && trial.status !== "queued" ? "#9a5d22" : "";
+  }
+
   const history = info.history || [];
   cfDom.history.innerHTML = history.length ? history.map((r) => {
     const st = RUN_STATUS[r.status] || [r.status, ""];
@@ -2041,6 +2057,23 @@ async function requestCoinfarmCancel() {
   } catch (err) { toast(err.message, "error"); await refreshData(true); }
 }
 
+async function saveCoinfarmTiming(trial) {
+  const ms = Number(cfDom.tapGap.value);
+  if (!Number.isFinite(ms) || ms < 12 || ms > 120) {
+    toast("点击间隔必须是 12 到 120 之间的毫秒数，例如 18 或 52。", "error");
+    return;
+  }
+  timingBusy = true;
+  if (overview) renderCoinfarm();
+  try {
+    const data = await api("/api/coinfarm/timing", { method: "POST", body: JSON.stringify({ tap_gap_ms: ms, trial: trial === true }) });
+    timingDirty = false;
+    toast(trial ? `已保存 ${data.tap_gap_ms}ms，并提交 1 轮试跑；完成后看本栏结果。` : `已保存本机种植节奏 ${data.tap_gap_ms}ms。`, "success");
+    await refreshData(false);
+  } catch (err) { toast(err.message, "error"); }
+  finally { timingBusy = false; if (overview) renderCoinfarm(); }
+}
+
 async function requestSignin() {
   if (!overview || overview.active_task) return;
   signinDom.button.disabled = true;
@@ -2068,6 +2101,9 @@ function bindEvents() {
   dom.btnRefresh.addEventListener("click", requestScan);
   dom.btnUpdate.addEventListener("click", checkForUpdates);
   dom.btnDiag.addEventListener("click", exportDiagnostics);
+  cfDom.saveTiming.addEventListener("click", () => saveCoinfarmTiming(false));
+  cfDom.trialTiming.addEventListener("click", () => saveCoinfarmTiming(true));
+  cfDom.tapGap.addEventListener("input", () => { timingDirty = true; });
   dom.btnOpenGame.addEventListener("click", () => {
     if (overview && overview.active_task) return;
     openLoginPicker();

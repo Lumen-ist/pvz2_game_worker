@@ -226,6 +226,17 @@ class Handler(BaseHTTPRequestHandler):
             elif path == "/api/courtyard/run":
                 task = self.service.submit("courtyard", "run", {})
                 self._json(202, {"ok": True, "task": task})
+            elif path == "/api/coinfarm/timing":
+                try:
+                    info = self.service.set_coinfarm_timing(body.get("tap_gap_ms"))
+                except ValueError as exc:
+                    raise ApiError(400, str(exc))
+                payload = {"ok": True, **info}
+                if body.get("trial") is True:
+                    payload["task"] = self.service.submit(
+                        "coinfarm", "run", {"rounds": 1, "shutdown_after": False,
+                                            "timing_trial": {"tap_gap_ms": info["tap_gap_ms"]}})
+                self._json(202 if body.get("trial") is True else 200, payload)
             elif path == "/api/coinfarm/run":
                 cfg = self.service.config.get("coinfarm", {})
                 rounds = body.get("rounds", cfg.get("rounds_default", 0))

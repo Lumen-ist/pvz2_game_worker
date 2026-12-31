@@ -52,6 +52,15 @@ class AppService:
             co.update(start_delay_seconds=new_cadence[0], ready_settle_seconds=new_cadence[1],
                       trigger_verify_seconds=new_cadence[2], tap_gap_seconds=new_cadence[3])
             sweep["duration_ms"] = new_cadence[4]
+        # 用户通过前端保存的本机节奏覆盖，位于 data/（更新时保留，不写回发行配置）。
+        self._timing_override = os.path.join(ROOT, "data", "coinfarm_timing.json")
+        try:
+            with open(self._timing_override, encoding="utf-8") as f:
+                saved_ms = float(json.load(f).get("tap_gap_ms"))
+            if 12 <= saved_ms <= 120:
+                co["tap_gap_seconds"] = saved_ms / 1000.0
+        except (OSError, ValueError, TypeError):
+            pass
         self.updater = UpdateManager(ROOT, self.config, logger=logger)
         self._server_port = None
         self.mumu_paths = resolve_mumu_paths(self.config)
@@ -126,6 +135,53 @@ class AppService:
     def export_diagnostics(self, **kwargs) -> dict:
         from .diagnostics_export import export_diagnostics
         return export_diagnostics(self, **kwargs)
+
+    def coinfarm_timing(self) -> dict:
+        """当前本机点击节奏及最近一次试跑判定（不把单轮结果当作长期保证）。"""
+        co = self.config.get("coinfarm", {})
+        result = {"tap_gap_ms": round(float(co.get("tap_gap_seconds", 0.052)) * 1000, 1),
+                  "min_ms": 12, "max_ms": 120, "recommended_ms": [18, 52],
+                  "target_plants_min": 13, "target_coins_min": 4000, "last_trial": None}
+        for t in self.store.list_tasks(limit=100):
+            payload = t.get("payload") or {}
+            if t.get("feature") != "coinfarm" or not payload.get("timing_trial"):
+                continue
+            rec = {"task_id": t["id"], "status": t["status"], "tap_gap_ms": payload["timing_trial"].get("tap_gap_ms"),
+                   "plants": None, "gain": None, "passed": False, "verdict": "试跑中…"}
+            task_result = t.get("result") or {}
+            rounds = task_result.get("rounds") or []
+            if rounds:
+                rd = rounds[0]; gesture = rd.get("gesture") or {}
+                plants = gesture.get("verified_plants"); gain = rd.get("coins_gained")
+                rec.update(plants=plants, gain=gain, sun_cost=gesture.get("sun_cost"),
+                           sun_cost_source=gesture.get("sun_cost_source"))
+                if not isinstance(plants, int):
+                    rec["verdict"] = "株数未确认：请查看阳光扣费日志或稍后重试"
+                elif plants >= result["target_plants_min"] and isinstance(gain, (int, float)) and gain >= result["target_coins_min"]:
+                    rec["passed"] = True
+                    rec["verdict"] = f"本次通过：种植{plants}/15，金币+{gain}（建议再跑几轮观察稳定）"
+                else:
+                    rec["verdict"] = f"本次未达标：种植{plants}/15，金币+{gain if gain is not None else '?'}；可适当调整节奏后再试"
+            elif t.get("status") in ("failed", "cancelled", "stopped"):
+                rec["verdict"] = "试跑未完成：" + str(t.get("error") or f"任务{t['status']}")[:160]
+            result["last_trial"] = rec
+            break
+        return result
+
+    def set_coinfarm_timing(self, tap_gap_ms) -> dict:
+        if isinstance(tap_gap_ms, bool) or not isinstance(tap_gap_ms, (int, float)):
+            raise ValueError("tap_gap_ms 必须是12到120之间的数字")
+        tap_gap_ms = float(tap_gap_ms)
+        if not (12 <= tap_gap_ms <= 120):
+            raise ValueError("点击间隔必须在12ms到120ms之间")
+        tap_gap_ms = round(tap_gap_ms, 1)
+        self.config.setdefault("coinfarm", {})["tap_gap_seconds"] = tap_gap_ms / 1000.0
+        os.makedirs(os.path.dirname(self._timing_override), exist_ok=True)
+        tmp = self._timing_override + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump({"tap_gap_ms": tap_gap_ms, "saved_at": now_iso()}, f, ensure_ascii=False)
+        os.replace(tmp, self._timing_override)
+        return self.coinfarm_timing()
 
     # ------------------------------------------------------------ housekeeping
 
@@ -1422,6 +1478,7 @@ class AppService:
             "coinfarm": {
                 "latest_run": coinfarm_latest,
                 "history": self.store.list_coinfarm_runs(limit=6),
+                "timing": self.coinfarm_timing(),
                 "defaults": {
                     "rounds_default": self.config.get("coinfarm", {}).get("rounds_default", 0),
                     "rounds_max": self.config.get("coinfarm", {}).get("rounds_max", 500),
