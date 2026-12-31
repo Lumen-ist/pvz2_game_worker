@@ -45,7 +45,7 @@ class AppService:
         co = self.config.setdefault("coinfarm", {})
         sweep = co.setdefault("sweep", {})
         old_cadence = (1.45, 4.3, 0.35, 0.018, 160)
-        new_cadence = (3.6, 2.0, 1.1, 0.052, 105)
+        new_cadence = (3.6, 4.3, 1.1, 0.052, 105)
         if (co.get("start_delay_seconds"), co.get("ready_settle_seconds"),
                 co.get("trigger_verify_seconds"), co.get("tap_gap_seconds"),
                 sweep.get("duration_ms")) == old_cadence:

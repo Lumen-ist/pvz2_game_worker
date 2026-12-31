@@ -125,7 +125,7 @@
     "chooser_timeout_seconds": 20,
     "pause_timeout_seconds": 5,
     "start_delay_seconds": 3.6,
-    "ready_settle_seconds": 2.0,
+    "ready_settle_seconds": 4.3,
     "trigger_verify_seconds": 1.1,
     "sweep_settle_seconds": 0.10,
     "stable_samples": 2,
